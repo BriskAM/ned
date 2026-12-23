@@ -2,6 +2,7 @@
 //! command give the same answers.
 
 pub mod assets;
+pub mod dock;
 pub mod fold;
 pub mod force;
 pub mod front;

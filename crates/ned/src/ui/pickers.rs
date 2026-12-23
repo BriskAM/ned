@@ -177,7 +177,7 @@ impl Ned {
             // The theme list stays open, so that themes can be tried in turn.
             Pick::Theme(name) => return self.set_theme(&name, window, cx),
             Pick::Folder(path) if path != self.world.root => {
-                self.settle(self.unsaved(), window, cx, move |this, _, cx| this.load_folder(&path, cx));
+                self.settle(self.unsaved(), window, cx, move |this, window, cx| this.load_folder(&path, window, cx));
             }
             Pick::Folder(_) => {}
             Pick::View(view) => self.set_view(view, cx),

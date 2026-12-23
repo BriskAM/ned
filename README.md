@@ -32,6 +32,7 @@ This is an early prototype.
 - A settings panel (⌘,) and a command list (⇧⌘P, or `>` in search) that shows every action with its keys.
 - Search remembers. Before you type it shows recent searches, recent files and notes related to the open one; later it puts what you use often first. This is kept outside the world folder.
 - Tabs come back when ned starts, and a closed tab comes back with ⇧⌘T.
+- Drag a tab along its row, to the other pane, or down into the bottom panel, where a note stays open next to the main view. Every bottom tab can close too; its button in the status bar brings it back.
 - Give any note or file its own icon and colour, and find it with `:crown` or `:red` in search.
 - A tag guide per project (`.ned/tags.md`) says what each tag means, which kinds it is for and its group. Each kind in the tree has its own filters: its tags, its fields and its colours.
 - A git graph, and a timeline drawn the same way, with a lane for each plot.
@@ -66,6 +67,8 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | ⌘S | Save the file |
 | ⌥⌘S | Checkpoint: commit all changes |
 | ⌘B, ⌘R, ⌘J | Left, right and bottom panel |
+| ⇧⌘J | Move the tab to the bottom panel, or back |
+| ⌘1 to ⌘6 | Open a tool of the bottom panel |
 | ⌘\\, ⇧⌘\\ | Split right, split down |
 | ⌘[, ⌘] | Back, forward |
 | ⌘W | Close the front popup, or the tab |

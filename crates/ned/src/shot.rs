@@ -237,8 +237,14 @@ async fn ops(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, 
     }
 }
 
+/// A place in the window from `x,y`.
+fn spot(text: &str) -> Option<Point<Pixels>> {
+    let (x, y) = text.split_once(',')?;
+    Some(point(px(x.trim().parse().ok()?), px(y.trim().parse().ok()?)))
+}
+
 /// A walk through any world, from `NED_TOUR`: steps split by `;`, each saved
-/// as a picture. It opens and looks, and writes nothing.
+/// as a picture. Steps that click or type can write, so give those a copy.
 async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, spec: &str, cx: &mut gpui_kit::AsyncApp) {
     use gpui_kit::*;
     let wait = |cx: &gpui_kit::AsyncApp| cx.background_executor().timer(std::time::Duration::from_millis(1500));
@@ -247,14 +253,68 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
         let (what, value) = step.split_once(':').unwrap_or((step, ""));
         let _ = window.update(cx, |_, window, cx| match what {
             "click" => {
-                let Some((x, y)) = value.split_once(',') else { return };
-                let position = point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+                let Some(position) = spot(value) else { return };
                 let modifiers = Modifiers::default();
                 window.draw(cx).clear(cx);
                 window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
                 window.draw(cx).clear(cx);
                 window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
                 window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
+            }
+            // The terminal is a native layer, so it is saved by itself.
+            "shell" => {
+                let running = crate::tabs::program();
+                let terminal = ned.read(cx).terminal.clone();
+                eprintln!("shot shell: there={} alive={} running={running:?}", terminal.is_some(), terminal.as_ref().is_some_and(|t| t.read(cx).is_alive()));
+                let frame = terminal.and_then(|t| t.update(cx, |t, _| t.snapshot()).ok());
+                if let Some(frame) = frame {
+                    let size = frame.size(0);
+                    let mut pixels = frame.as_bytes(0).unwrap_or_default().to_vec();
+                    pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                    if let Some(image) = image::RgbaImage::from_raw(i32::from(size.width) as u32, i32::from(size.height) as u32, pixels) {
+                        let _ = image.save(out.join(format!("shell-{n:02}.png")));
+                    }
+                }
+            }
+            "hover" | "right" => {
+                let Some(position) = spot(value) else { return };
+                let modifiers = Modifiers::default();
+                window.draw(cx).clear(cx);
+                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                if what == "right" {
+                    window.draw(cx).clear(cx);
+                    window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Right, position, modifiers, click_count: 1, first_mouse: false }), cx);
+                    window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Right, position, modifiers, click_count: 1 }), cx);
+                }
+            }
+            // `drag:x,y,x2,y2`
+            "drag" => {
+                let mut parts = value.splitn(3, ',');
+                let (Some(x), Some(y), Some(end)) = (parts.next(), parts.next(), parts.next()) else { return };
+                let (Some(from), Some(to)) = (spot(&format!("{x},{y}")), spot(end)) else { return };
+                let modifiers = Modifiers::default();
+                window.draw(cx).clear(cx);
+                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }), cx);
+                window.draw(cx).clear(cx);
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }), cx);
+                for i in 1..=8 {
+                    let position = from + (to - from) * (i as f32 / 8.);
+                    window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers }), cx);
+                    window.draw(cx).clear(cx);
+                }
+                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 }), cx);
+            }
+            "size" => {
+                if let Some(at) = spot(value) {
+                    window.resize(size(at.x, at.y));
+                }
+            }
+            "type" => {
+                for letter in value.chars() {
+                    window.draw(cx).clear(cx);
+                    let key: &'static str = if letter == ' ' { "space" } else { letter.to_string().leak() };
+                    window.dispatch_keystroke(Keystroke::parse(key).expect("a known key").with_simulated_ime(), cx);
+                }
             }
             "key" => {
                 window.draw(cx).clear(cx);
@@ -294,7 +354,7 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
             let frame = std::time::Instant::now();
             window.refresh();
             window.draw(cx).clear(cx);
-            eprintln!("shot tour {n:02} {what}: frame {:.1} ms", frame.elapsed().as_secs_f64() * 1000.);
+            eprintln!("shot tour {n:02} {step}: frame {:.1} ms{}", frame.elapsed().as_secs_f64() * 1000., ned.read(cx).notice.as_ref().map_or(String::new(), |n| format!(" says {n:?}")));
             if let Ok(image) = window.render_to_image() {
                 let _ = image.save(out.join(format!("tour-{n:02}.png")));
             }

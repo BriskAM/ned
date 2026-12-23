@@ -2,6 +2,7 @@
 //! restore. Each can be taken back, from git or from the Trash.
 
 use crate::app::{Ned, Tab};
+use crate::tabs::DockTab;
 use gpui_kit::*;
 use ned_core::git;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ fn trash(path: &Path) -> Result<(), String> {
 }
 
 /// Asks a yes or no question, and goes on only for yes.
-fn confirm(title: String, detail: String, yes: &'static str, window: &mut Window, cx: &mut Context<Ned>, then: impl FnOnce(&mut Ned, &mut Window, &mut Context<Ned>) + 'static) {
+pub fn confirm(title: String, detail: String, yes: &'static str, window: &mut Window, cx: &mut Context<Ned>, then: impl FnOnce(&mut Ned, &mut Window, &mut Context<Ned>) + 'static) {
     let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &[yes, "Cancel"], cx);
     cx.spawn_in(window, async move |this, cx| {
         if answer.await == Ok(0) {
@@ -149,6 +150,11 @@ impl Ned {
                 *path = new;
             }
         };
+        for tab in &mut self.dock {
+            if let DockTab::Doc(tab) = tab {
+                change(tab);
+            }
+        }
         for pane in &mut self.panes {
             pane.tabs.iter_mut().chain(pane.back.iter_mut()).chain(pane.forward.iter_mut()).for_each(change);
         }
@@ -190,6 +196,8 @@ impl Ned {
             pane.forward.retain(|t| !gone(t));
             pane.active = active.and_then(|a| pane.tabs.iter().position(|t| *t == a)).unwrap_or(pane.tabs.len().saturating_sub(1));
         }
+        self.dock.retain(|t| !matches!(t, DockTab::Doc(tab) if gone(tab)));
+        self.dock_on = self.dock_on.min(self.dock.len().saturating_sub(1));
         self.popups.retain(|p| !gone(&p.tab));
         self.docs.retain(|p, _| !p.starts_with(path));
         self.views.retain(|k, _| !k.1.starts_with(path));

@@ -102,3 +102,5 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Your own icons and colours, saved in `.ned`, searchable | done |
 | A tag guide per project, tags for every file | done |
 | Filters that differ for each kind | done |
+| Drag tabs along a row, between panes and into the bottom panel | done |
+| Notes in the bottom panel; close and reopen each bottom tab | done |

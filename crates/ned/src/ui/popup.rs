@@ -161,8 +161,15 @@ impl Ned {
         out
     }
 
-    /// The terminal is a native layer and would draw over a popup.
-    pub fn popup_over_terminal(&self) -> bool {
-        self.popups.iter().any(|p| f32::from(p.at.y) + HEIGHT > f32::from(self.viewport.height) - 270.)
+    /// Whether a popup or a menu lies over the bottom panel. The terminal is a
+    /// native layer and would draw over it.
+    pub fn over_dock(&self) -> bool {
+        let scale = crate::theme::scale();
+        let dock = self.dock_bounds.get();
+        let covers = |at: Point<Pixels>, w: f32, h: f32| dock.intersects(&Bounds { origin: at, size: size(px(w * scale), px(h * scale)) });
+        let menu = self.row_menu.as_ref().map(|m| m.1).or(self.tab_menu.as_ref().map(|m| m.2));
+        // A title bar list may be as tall as this.
+        let list = self.view_menu.is_some() && f32::from(dock.top()) < 480. * scale;
+        list || self.popups.iter().any(|p| covers(p.at, WIDTH, HEIGHT)) || menu.is_some_and(|at| covers(super::menu_place(at, 7, self.viewport), 200., 170.))
     }
 }

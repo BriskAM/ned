@@ -26,6 +26,7 @@ pub const COMMANDS: &[Command] = commands![
     ("Close tab", CloseTab),
     ("Close other tabs", CloseOtherTabs),
     ("Reopen closed tab", ReopenTab),
+    ("Move tab to the bottom panel, or back", MoveTab),
     ("Next tab", NextTab),
     ("Previous tab", PrevTab),
     ("Go back", Back),

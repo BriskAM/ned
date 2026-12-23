@@ -82,7 +82,7 @@ fn markdown(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"))
 }
 
-fn file_icon(path: &Path) -> IconName {
+pub(super) fn file_icon(path: &Path) -> IconName {
     if markdown(path) {
         IconName::FileText
     } else if ned_core::Media::of(path).is_some() {
@@ -314,12 +314,12 @@ impl Ned {
             _ => None,
         };
         let mut wanted: Vec<(usize, PathBuf)> = self.panes.iter().enumerate().filter_map(|(i, p)| shown(i, p.tab()?)).collect();
+        if let Some(tab) = self.dock_doc().filter(|_| self.show_bottom) {
+            wanted.extend(shown(crate::app::DOCK_SLOT, tab));
+        }
         wanted.extend(self.popups.iter().filter_map(|p| shown(100, &p.tab)));
         let open: std::collections::HashSet<PathBuf> = self
-            .panes
-            .iter()
-            .flat_map(|p| p.tabs.iter())
-            .chain(self.popups.iter().map(|p| &p.tab))
+            .open_docs()
             .filter_map(|t| match t {
                 Tab::File(path) | Tab::Note(path) => Some(path.clone()),
                 _ => None,

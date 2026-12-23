@@ -17,13 +17,9 @@ pub(super) fn hours(value: f64) -> String {
 }
 
 impl Ned {
-    pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
-        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::GitGraph, "Git graph"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
-            tabs = tabs.child(super::bottom_hint(super::panel_tab(label, label, self.bottom == tab, p), tab).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
-        }
-        let tabs = tabs.bg(p.panel).child(div().flex_1().h_full().border_b_1().border_color(p.border));
-        let body = match self.bottom {
+    /// One of the panel's own tools.
+    pub(super) fn tool_view(&self, tool: BottomTab, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match tool {
             BottomTab::Terminal => match &self.terminal {
                 Some(terminal) => div().size_full().pl_2().pt_1().child(terminal.clone()).into_any_element(),
                 None => div().p_3().text_color(p.muted).child(self.terminal_error.clone().unwrap_or_else(|| "The terminal is off.".into())).into_any_element(),
@@ -33,8 +29,7 @@ impl Ned {
             BottomTab::Travel => self.travel(p, cx).into_any_element(),
             BottomTab::Scenes => self.scene_panel(p, cx).into_any_element(),
             BottomTab::Assets => self.asset_panel(p, cx).into_any_element(),
-        };
-        div().size_full().flex().flex_col().bg(p.editor).border_t_1().border_color(p.border).child(tabs).child(div().flex_1().min_h_0().child(body))
+        }
     }
 
     fn timeline(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {

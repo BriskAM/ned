@@ -14,6 +14,7 @@ pub mod popup;
 mod scenes;
 mod search;
 mod looks;
+mod tab_bar;
 pub use looks::look_matches;
 pub use search::COMMANDS;
 mod right;
@@ -159,6 +160,36 @@ pub fn bottom_hint(button: Stateful<Div>, tab: BottomTab) -> Stateful<Div> {
     }
 }
 
+type Choice = (SharedString, Box<dyn Fn(&mut Ned, &mut Window, &mut Context<Ned>)>);
+
+/// The lines of a right click menu. `None` is a rule between two groups.
+pub struct Choices(Vec<Option<Choice>>);
+
+impl Choices {
+    pub fn new() -> Choices {
+        Choices(Vec::new())
+    }
+
+    pub fn add(&mut self, label: impl Into<SharedString>, act: impl Fn(&mut Ned, &mut Window, &mut Context<Ned>) + 'static) {
+        self.0.push(Some((label.into(), Box::new(act))));
+    }
+
+    pub fn line(&mut self) {
+        self.0.push(None);
+    }
+}
+
+/// Where a menu of `rows` lines opens for a click at `at`: up from it, or to its
+/// left, when it would leave the window.
+pub fn menu_place(at: Point<Pixels>, rows: usize, window: Size<Pixels>) -> Point<Pixels> {
+    let scale = crate::theme::scale();
+    // A row, and room for the edges and two rules.
+    let (wide, tall) = (px(190. * scale), px((rows as f32 * 20.5 + 32.) * scale));
+    let x = if at.x + wide > window.width { at.x - wide } else { at.x };
+    let y = if at.y + tall > window.height { at.y - tall } else { at.y };
+    point(x.max(px(4.)), y.max(px(4.)))
+}
+
 /// One choice in a menu, with a tick when it is on.
 pub fn menu_row(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     row(id, p).rounded_sm().child(div().flex().flex_none().w(rems(12./14.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
@@ -243,50 +274,64 @@ impl Ned {
     }
 
     /// The right click menu of a file in the tree.
-    fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let choice = |n: usize, label: &'static str| menu_row(("row-choice", n), false, p).child(label);
-        let (renamed, deleted, shown) = (path.clone(), path.clone(), path);
-        let list = menu(p)
-            .left(at.x)
-            .top(at.y)
-            .child(choice(0, "Rename…").on_click(cx.listener(move |this, _, window, cx| {
-                this.row_menu = None;
-                this.start_rename(renamed.clone(), window, cx);
-            })))
-            .child(choice(1, "Move to Trash…").on_click(cx.listener(move |this, _, window, cx| {
-                this.row_menu = None;
-                this.ask_delete(deleted.clone(), window, cx);
-                cx.notify();
-            })))
-            .child({
-                let path = shown.clone();
-                choice(3, "Icon and colour…").on_click(cx.listener(move |this, _, window, cx| {
+    fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut list = Choices::new();
+        if path.is_file() {
+            let (opened, below) = (path.clone(), path.clone());
+            list.add("Open in Second Pane", move |this, _, cx| this.split_with(this.tab_of(opened.clone()), cx));
+            list.add("Open in Bottom Panel", move |this, window, cx| this.dock_open(below.clone(), window, cx));
+            list.line();
+        }
+        let named = path.clone();
+        list.add("Copy Link", move |this, _, cx| this.copy_link_to(&named, cx));
+        let styled = path.clone();
+        list.add("Icon and Colour…", move |this, window, cx| this.pick_look(styled.clone(), window, cx));
+        if path.is_file() {
+            let tagged = path.clone();
+            list.add("Tags…", move |this, window, cx| this.pick_tags(tagged.clone(), window, cx));
+        }
+        let shown = path.clone();
+        list.add("Show in Finder", move |_, _, _| crate::media::show_in_finder(&shown));
+        // The folder of the world stays where it is.
+        if path != self.world.root {
+            list.line();
+            let renamed = path.clone();
+            list.add("Rename…", move |this, window, cx| this.start_rename(renamed.clone(), window, cx));
+            list.add("Move to Trash…", move |this, window, cx| this.ask_delete(path.clone(), window, cx));
+        }
+        self.context_menu(list, at, p, cx)
+    }
+
+    /// A right click menu. A click anywhere closes it.
+    fn context_menu(&self, list: Choices, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let at = menu_place(at, list.0.iter().flatten().count(), self.viewport);
+        let mut card = menu(p).left(at.x).top(at.y);
+        for (i, choice) in list.0.into_iter().enumerate() {
+            card = match choice {
+                None => card.child(div().flex_none().h(px(1.)).my_1().bg(p.border)),
+                Some((label, act)) => card.child(row(("choice", i), p).rounded_sm().child(label).on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
                     this.row_menu = None;
-                    this.pick_look(path.clone(), window, cx);
-                }))
-            })
-            .child({
-                let path = shown.clone();
-                choice(4, "Tags…").on_click(cx.listener(move |this, _, window, cx| {
-                    this.row_menu = None;
-                    this.pick_tags(path.clone(), window, cx);
-                }))
-            })
-            .child(choice(2, "Show in Finder").on_click(cx.listener(move |this, _, _, cx| {
-                this.row_menu = None;
-                crate::media::show_in_finder(&shown);
-                cx.notify();
-            })));
+                    this.tab_menu = None;
+                    act(this, window, cx);
+                    cx.notify();
+                }))),
+            };
+        }
+        let shut = |this: &mut Ned, cx: &mut Context<Ned>| {
+            this.row_menu = None;
+            this.tab_menu = None;
+            cx.notify();
+        };
         div()
-            .id("row-shade")
+            .id("menu-shade")
             .absolute()
             .inset_0()
             .occlude()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.row_menu = None;
-                cx.notify();
-            }))
-            .child(list)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, _, _, cx| shut(this, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| shut(this, cx)))
+            .child(card)
+            .into_any_element()
     }
 
     fn status_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -336,10 +381,10 @@ impl Ned {
                 })));
             }
         }
-        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::GitGraph, IconName::GitGraph), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
-            let on = self.show_bottom && self.bottom == tab;
-            bar = bar.child(bottom_hint(status_button(("bottom", tab as usize), name, on, p), tab).on_click(cx.listener(move |this, _, window, cx| {
-                if this.show_bottom && this.bottom == tab {
+        for tab in BottomTab::ALL {
+            let on = self.show_bottom && self.tool() == Some(tab);
+            bar = bar.child(bottom_hint(status_button(("bottom", tab as usize), tab_bar::tool_icon(tab), on, p), tab).on_click(cx.listener(move |this, _, window, cx| {
+                if this.show_bottom && this.tool() == Some(tab) {
                     window.dispatch_action(Box::new(ToggleBottom), cx);
                 } else {
                     this.set_bottom(tab, window, cx);
@@ -362,6 +407,7 @@ impl Render for Ned {
         self.viewport = window.viewport_size();
         crate::theme::set_body_size(self.text_size);
         self.load_views(window, cx);
+        self.sync_terminal(cx);
 
         let zoom = self.ui_scale;
         let mut columns = h_resizable("columns");
@@ -403,6 +449,7 @@ impl Render for Ned {
             .when_some(self.view_menu, |d, which| d.child(if which == ViewMenu::Look { self.look_panel(p, cx) } else { self.picker_view(which, p, cx) }))
             .children(self.popup_views(p, cx))
             .children(self.row_menu.clone().map(|(path, at)| self.row_choices(path, at, p, cx)))
+            .children(self.tab_menu.clone().map(|(place, tab, at)| self.tab_choices(place, tab, at, p, cx)))
             .when(self.settings_open, |d| d.child(self.settings_panel(p, cx)));
         let root = if self.search_open { root.child(self.search_overlay(p, window, cx)) } else { root };
         self.actions(root, cx)

@@ -2,12 +2,13 @@
 
 use crate::theme::Palette;
 use crate::ui::map::MapView;
+use crate::tabs::{Closing, DockTab};
 use crate::ui::popup::Popup;
-use crate::{EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
 use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
+use ned_core::dock::{Place, Saved, Session};
 use ned_core::history::History;
 use ned_core::{GroupBy, Id, Kind, View, World, git};
 use notify::Watcher as _;
@@ -19,6 +20,8 @@ use std::time::{Duration, Instant};
 const QUIET: Duration = Duration::from_secs(15);
 /// And while they keep changing, one comes at least this often.
 const LONGEST: Duration = Duration::from_secs(120);
+/// The place of a note in the bottom panel, next to the panes and the popups.
+pub const DOCK_SLOT: usize = 50;
 
 #[derive(Clone, PartialEq)]
 pub enum Tab {
@@ -60,7 +63,7 @@ impl Pane {
         self.tabs.get(self.active)
     }
 
-    fn show(&mut self, tab: Tab) {
+    pub fn show(&mut self, tab: Tab) {
         match self.tabs.iter().position(|t| *t == tab) {
             Some(i) => self.active = i,
             None => {
@@ -157,7 +160,16 @@ pub struct Ned {
     pub show_bottom: bool,
     pub right_mode: RightMode,
     pub scope: Scope,
-    pub bottom: BottomTab,
+    /// The tabs of the bottom panel: its tools, and notes kept there.
+    pub dock: Vec<DockTab>,
+    pub dock_on: usize,
+    /// You work in the bottom panel, not in a pane.
+    pub dock_focused: bool,
+    pub dock_scroll: ScrollHandle,
+    /// Where the bottom panel is drawn.
+    pub dock_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// The tab whose right click menu is open, its row, and where.
+    pub tab_menu: Option<(Place, DockTab, Point<Pixels>)>,
     pub search_open: bool,
     pub search: Entity<InputState>,
     pub selected: usize,
@@ -167,7 +179,7 @@ pub struct Ned {
     pub history: History,
     pub settings_open: bool,
     /// Closed tabs, for bringing them back.
-    closed: Vec<(usize, Tab)>,
+    pub closed: Vec<(Place, DockTab)>,
     /// The open tabs as they were last kept.
     session: String,
     /// The search box of the open picker.
@@ -191,6 +203,8 @@ pub struct Ned {
     pub month: Option<String>,
     pub terminal: Option<Entity<Terminal>>,
     pub terminal_error: Option<String>,
+    /// Whether the terminal was last told to show itself.
+    pub terminal_shown: Option<bool>,
     pub focus: FocusHandle,
     pub popups: Vec<Popup>,
     /// Where the dragged popup is held.
@@ -334,7 +348,12 @@ impl Ned {
             show_bottom: true,
             right_mode: RightMode::Links,
             scope: Scope::File,
-            bottom: BottomTab::Terminal,
+            dock: BottomTab::ALL.map(DockTab::Tool).to_vec(),
+            dock_on: 0,
+            dock_focused: false,
+            dock_scroll: Default::default(),
+            dock_bounds: Default::default(),
+            tab_menu: None,
             search_open: false,
             search,
             selected: 0,
@@ -359,6 +378,7 @@ impl Ned {
             month: None,
             terminal: None,
             terminal_error: None,
+            terminal_shown: None,
             focus,
             _watcher: None,
             _reload: Task::ready(()),
@@ -405,7 +425,9 @@ impl Ned {
         crate::settings::set_recent(&this.world.root);
         this.watch(cx);
         this.arrive(cx);
-        this.start_terminal(window, cx);
+        if this.dock.contains(&DockTab::Tool(BottomTab::Terminal)) {
+            this.start_terminal(window, cx);
+        }
         let me = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             me.update(cx, |this, cx| {
@@ -439,23 +461,27 @@ impl Ned {
 
     /// The open tabs as lines of text.
     fn session_text(&self) -> String {
-        let mut out = String::new();
-        if self.vertical_split {
-            out.push_str("down\n");
-        }
+        let mut out = Session { down: self.vertical_split, panels: Some([self.show_left, self.show_right, self.show_bottom]), dock: true, tabs: Vec::new() };
+        let kept = |place, active, tab: &Tab| {
+            let (kind, path) = match tab {
+                Tab::Note(path) => ('n', path),
+                Tab::Asset(path) => ('a', path),
+                Tab::File(path) => ('f', path),
+                Tab::Diff { .. } => return None,
+            };
+            let name = path.strip_prefix(&self.world.root).unwrap_or(path).display().to_string();
+            Some(Saved { place, active, kind, name })
+        };
         for (i, pane) in self.panes.iter().enumerate() {
-            for (j, tab) in pane.tabs.iter().enumerate() {
-                let (kind, path) = match tab {
-                    Tab::Note(path) => ('n', path),
-                    Tab::Asset(path) => ('a', path),
-                    Tab::File(path) => ('f', path),
-                    Tab::Diff { .. } => continue,
-                };
-                let inside = path.strip_prefix(&self.world.root).unwrap_or(path);
-                out.push_str(&format!("{i}\t{}\t{kind}\t{}\n", u8::from(j == pane.active), inside.display()));
+            out.tabs.extend(pane.tabs.iter().enumerate().filter_map(|(j, tab)| kept(Place::Pane(i), j == pane.active, tab)));
+        }
+        for (j, tab) in self.dock.iter().enumerate() {
+            match tab {
+                DockTab::Doc(tab) => out.tabs.extend(kept(Place::Dock, j == self.dock_on, tab)),
+                DockTab::Tool(tool) => out.tabs.push(Saved { place: Place::Dock, active: j == self.dock_on, kind: 't', name: tool.label().into() }),
             }
         }
-        out
+        out.text()
     }
 
     /// Keeps the open tabs, when they changed.
@@ -468,34 +494,48 @@ impl Ned {
     }
 
     fn restore(&mut self, cx: &mut Context<Self>) {
-        let text = crate::settings::read_world("session", &self.world.root);
-        let mut panes: Vec<Pane> = Vec::new();
-        for line in text.lines() {
-            if line == "down" {
-                self.vertical_split = true;
-                continue;
+        let session = Session::parse(&crate::settings::read_world("session", &self.world.root));
+        self.vertical_split = session.down;
+        if let Some([left, right, bottom]) = session.panels {
+            (self.show_left, self.show_right, self.show_bottom) = (left, right, bottom);
+        }
+        let mut panes: Vec<Pane> = vec![Pane::default(), Pane::default()];
+        let mut dock = Vec::new();
+        for saved in session.tabs {
+            let tab = if saved.kind == 't' {
+                let Some(tool) = BottomTab::ALL.into_iter().find(|t| t.label() == saved.name) else { continue };
+                DockTab::Tool(tool)
+            } else {
+                let path = self.world.root.join(&saved.name);
+                // A file that is gone stays gone. A travel place has no file.
+                if !path.exists() && self.world.find_path(&path).is_none() {
+                    continue;
+                }
+                DockTab::Doc(match saved.kind {
+                    'n' => Tab::Note(path),
+                    'a' => Tab::Asset(path),
+                    _ => Tab::File(path),
+                })
+            };
+            match (saved.place, tab) {
+                (Place::Pane(i), DockTab::Doc(tab)) => {
+                    panes[i].tabs.push(tab);
+                    if saved.active {
+                        panes[i].active = panes[i].tabs.len() - 1;
+                    }
+                }
+                (Place::Dock, tab) => {
+                    dock.push(tab);
+                    if saved.active {
+                        self.dock_on = dock.len() - 1;
+                    }
+                }
+                _ => {}
             }
-            let mut parts = line.splitn(4, '\t');
-            let (Some(pane), Some(active), Some(kind), Some(path)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
-            let Ok(pane) = pane.parse::<usize>() else { continue };
-            let path = self.world.root.join(path);
-            // A file that is gone stays gone. A travel place has no file.
-            let known = path.exists() || self.world.find_path(&path).is_some();
-            if pane > 1 || !known {
-                continue;
-            }
-            while panes.len() <= pane {
-                panes.push(Pane::default());
-            }
-            let tabs = &mut panes[pane];
-            tabs.tabs.push(match kind {
-                "n" => Tab::Note(path),
-                "a" => Tab::Asset(path),
-                _ => Tab::File(path),
-            });
-            if active == "1" {
-                tabs.active = tabs.tabs.len() - 1;
-            }
+        }
+        if session.dock {
+            self.show_bottom &= !dock.is_empty();
+            self.dock = dock;
         }
         panes.retain(|p| !p.tabs.is_empty());
         if !panes.is_empty() {
@@ -503,36 +543,6 @@ impl Ned {
             self.focused = 0;
             self.refresh_git(cx);
         }
-    }
-
-    pub fn reopen_tab(&mut self, cx: &mut Context<Self>) {
-        while let Some((pane, tab)) = self.closed.pop() {
-            let gone = matches!(&tab, Tab::Note(p) | Tab::Asset(p) | Tab::File(p) if !p.exists() && self.world.find_path(p).is_none());
-            if !gone {
-                self.focused = pane.min(self.panes.len() - 1);
-                self.open_tab(tab, cx);
-                return;
-            }
-        }
-        self.say("No closed tab to open.", cx);
-    }
-
-    pub fn close_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let pane = self.focused;
-        let keep = self.panes[pane].active;
-        let tabs = &self.panes[pane].tabs;
-        let lost: Vec<PathBuf> = tabs.iter().enumerate().filter(|(i, _)| *i != keep).filter_map(|(_, t)| self.unsaved_in(Some(t))).collect();
-        self.settle(lost, window, cx, move |this, _, cx| {
-            for i in (0..this.panes[pane].tabs.len()).rev() {
-                if i != keep {
-                    let tab = this.panes[pane].tabs.remove(i);
-                    this.closed.push((pane, tab));
-                }
-            }
-            this.panes[pane].active = 0;
-            this.refresh_git(cx);
-            cx.notify();
-        });
     }
 
     /// Notes one note or file that you opened.
@@ -558,12 +568,11 @@ impl Ned {
         cx.notify();
     }
 
-    /// Copies a `[[link]]` to the open note, or the path of another file.
-    pub fn copy_link(&mut self, cx: &mut Context<Self>) {
-        let text = match (self.current(), self.current_file()) {
-            (Some(id), _) => format!("[[{}]]", self.world.note(id).title),
-            (None, Some(path)) => path.strip_prefix(&self.world.root).unwrap_or(&path).display().to_string(),
-            _ => return,
+    /// Copies a `[[link]]` to a note, or the path of another file.
+    pub fn copy_link_to(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let text = match self.world.find_path(path) {
+            Some(id) => format!("[[{}]]", self.world.note(id).title),
+            None => path.strip_prefix(&self.world.root).unwrap_or(path).display().to_string(),
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         self.say(format!("Copied {text}"), cx);
@@ -585,7 +594,7 @@ impl Ned {
 
     /// The note of the focused tab.
     pub fn current(&self) -> Option<Id> {
-        match self.pane().tab()? {
+        match self.here()? {
             Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path),
             // A file stands for its note, so the panels follow it.
             Tab::Asset(path) => self.world.assets.iter().find(|a| a.path == *path)?.note,
@@ -595,15 +604,25 @@ impl Ned {
 
     /// The file of the focused tab.
     pub fn current_file(&self) -> Option<PathBuf> {
-        match self.pane().tab()? {
+        match self.here()? {
             Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path).filter(|&id| !self.world.note(id).generated).map(|_| path.clone()),
             Tab::Asset(path) | Tab::File(path) => Some(path.clone()),
         }
     }
 
+    /// The front popup, or else the tab that you work in, and its place in the
+    /// maps and views.
+    fn front(&self) -> Option<(usize, &Tab)> {
+        if let Some(popup) = self.popups.last() {
+            return Some((100 + self.popups.len() - 1, &popup.tab));
+        }
+        let below = self.dock_focused && self.show_bottom && self.dock_doc().is_some();
+        Some((if below { DOCK_SLOT } else { self.focused }, self.here()?))
+    }
+
     /// The file of the front popup, or else of the focused tab.
     fn front_path(&self) -> Option<PathBuf> {
-        match self.popups.last().map(|p| &p.tab).or_else(|| self.pane().tab())? {
+        match self.front()?.1 {
             Tab::Note(path) | Tab::File(path) => Some(path.clone()).filter(|p| p.is_file()),
             _ => None,
         }
@@ -652,15 +671,19 @@ impl Ned {
         cx.notify();
     }
 
-    /// Opens any file of the folder in the view that suits it.
-    pub fn open_path(&mut self, path: PathBuf, popup: bool, cx: &mut Context<Self>) {
-        let tab = if self.world.find_path(&path).is_some() {
+    /// The view that suits a file of the folder.
+    pub fn tab_of(&self, path: PathBuf) -> Tab {
+        if self.world.find_path(&path).is_some() {
             Tab::Note(path)
         } else if self.world.assets.iter().any(|a| a.path == path) {
             Tab::Asset(path)
         } else {
             Tab::File(path)
-        };
+        }
+    }
+
+    pub fn open_path(&mut self, path: PathBuf, popup: bool, cx: &mut Context<Self>) {
+        let tab = self.tab_of(path);
         if popup { self.open_popup_tab(tab, cx) } else { self.open_tab(tab, cx) }
     }
 
@@ -696,12 +719,15 @@ impl Ned {
                 self.popups.clear();
                 // Tabs for notes that this view does not have are closed.
                 let world = &self.world;
+                let here = |tab: &Tab| match tab {
+                    Tab::Note(path) | Tab::Diff { path, .. } => world.find_path(path).is_some(),
+                    Tab::Asset(path) => world.assets.iter().any(|a| a.path == *path),
+                    Tab::File(path) => path.exists(),
+                };
+                let below = self.dock.get(self.dock_on).cloned();
+                self.dock.retain(|t| !matches!(t, DockTab::Doc(tab) if !here(tab)));
+                self.dock_on = below.and_then(|b| self.dock.iter().position(|t| *t == b)).unwrap_or(0);
                 for pane in &mut self.panes {
-                    let here = |tab: &Tab| match tab {
-                        Tab::Note(path) | Tab::Diff { path, .. } => world.find_path(path).is_some(),
-                        Tab::Asset(path) => world.assets.iter().any(|a| a.path == *path),
-                        Tab::File(path) => path.exists(),
-                    };
                     let active = pane.tab().cloned();
                     pane.tabs.retain(|t| here(t));
                     pane.back.retain(|t| here(t));
@@ -778,6 +804,7 @@ impl Ned {
 
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.remember(&tab);
+        self.dock_focused = false;
         let pane = &mut self.panes[self.focused];
         if let Some(old) = pane.tab().cloned() {
             if old != tab {
@@ -799,13 +826,16 @@ impl Ned {
             if back { pane.forward.push(old) } else { pane.back.push(old) }
         }
         pane.show(next);
+        self.dock_focused = false;
+        self.tab_scroll[self.focused].scroll_to_item(self.pane().active);
         self.refresh_git(cx);
         cx.notify();
     }
 
     pub fn focus_pane(&mut self, index: usize, cx: &mut Context<Self>) {
-        if self.focused != index && index < self.panes.len() {
+        if (self.focused != index || self.dock_focused) && index < self.panes.len() {
             self.focused = index;
+            self.dock_focused = false;
             self.refresh_git(cx);
             cx.notify();
         }
@@ -813,12 +843,11 @@ impl Ned {
 
     /// Whether a file is also shown by another tab or popup.
     fn shown_elsewhere(&self, path: &Path) -> bool {
-        let tabs = self.panes.iter().flat_map(|p| p.tabs.iter()).chain(self.popups.iter().map(|p| &p.tab));
-        tabs.filter(|t| matches!(t, Tab::Note(x) | Tab::File(x) if x == path)).count() > 1
+        self.open_docs().filter(|t| matches!(t, Tab::Note(x) | Tab::File(x) if x == path)).count() > 1
     }
 
     /// The unsaved file that is lost from view when this tab closes.
-    fn unsaved_in(&self, tab: Option<&Tab>) -> Option<PathBuf> {
+    pub fn unsaved_in(&self, tab: Option<&Tab>) -> Option<PathBuf> {
         match tab? {
             Tab::Note(path) | Tab::File(path) if self.dirty(path) && !self.shown_elsewhere(path) => Some(path.clone()),
             _ => None,
@@ -853,34 +882,9 @@ impl Ned {
         .detach();
     }
 
-    pub fn ask_close_tab(&mut self, pane: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let lost = self.unsaved_in(self.panes.get(pane).and_then(|p| p.tabs.get(index)));
-        self.settle(lost.into_iter().collect(), window, cx, move |this, _, cx| this.close_tab(pane, index, cx));
-    }
-
     pub fn ask_close_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let lost = self.unsaved_in(self.popups.get(index).map(|p| &p.tab));
         self.settle(lost.into_iter().collect(), window, cx, move |this, _, cx| this.close_popup(index, cx));
-    }
-
-    pub fn close_tab(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) {
-        let p = &mut self.panes[pane];
-        if index < p.tabs.len() {
-            let tab = p.tabs.remove(index);
-            self.closed.push((pane, tab));
-            if self.closed.len() > 30 {
-                self.closed.remove(0);
-            }
-            if p.active >= index && p.active > 0 {
-                p.active -= 1;
-            }
-        }
-        if p.tabs.is_empty() && self.panes.len() > 1 {
-            self.panes.remove(pane);
-            self.focused = 0;
-        }
-        self.refresh_git(cx);
-        cx.notify();
     }
 
     pub fn split(&mut self, vertical: bool, cx: &mut Context<Self>) {
@@ -892,6 +896,9 @@ impl Ned {
             }
             self.panes.push(pane);
             self.focused = 1;
+            self.dock_focused = false;
+            // The first pane is narrower now, so its tab may be out of view.
+            self.tab_scroll[0].scroll_to_item(self.panes[0].active);
         }
         cx.notify();
     }
@@ -1327,24 +1334,36 @@ impl Ned {
     }
 
     /// The terminal is a native layer, so it hides when something covers it.
+    /// This runs on each frame, and tells the terminal only what is new.
     pub fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open && !self.settings_open && !self.popup_over_terminal();
+        let visible = self.show_bottom && self.tool() == Some(BottomTab::Terminal) && !self.search_open && !self.settings_open && !self.over_dock();
+        if self.terminal_shown == Some(visible) {
+            return;
+        }
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, _| terminal.set_visible(visible));
+            self.terminal_shown = Some(visible);
         }
     }
 
     pub fn set_bottom(&mut self, tab: BottomTab, window: &mut Window, cx: &mut Context<Self>) {
         self.show_bottom = true;
-        self.bottom = tab;
-        self.sync_terminal(cx);
+        self.dock_tool(tab);
+        self.dock_focused = tab == BottomTab::Terminal;
         if tab == BottomTab::Terminal {
+            // A shell that ended is replaced by a new one.
+            if self.terminal.as_ref().is_some_and(|t| !t.read(cx).is_alive()) {
+                self.terminal = None;
+                self.terminal_shown = None;
+            }
+            self.start_terminal(window, cx);
             if let Some(terminal) = self.terminal.clone() {
                 terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
             }
         } else {
             self.focus.focus(window, cx);
         }
+        self.sync_terminal(cx);
         cx.notify();
     }
 
@@ -1362,41 +1381,53 @@ impl Ned {
         cx.notify();
     }
 
-    fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let pane = &mut self.panes[self.focused];
-        let n = pane.tabs.len();
-        if n > 1 {
-            pane.active = (pane.active + if forward { 1 } else { n - 1 }) % n;
-            self.refresh_git(cx);
-            cx.notify();
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let below = self.dock_focused && self.show_bottom;
+        let (n, on) = if below { (self.dock.len(), self.dock_on) } else { (self.pane().tabs.len(), self.pane().active) };
+        if n < 2 {
+            return;
         }
+        let next = (on + if forward { 1 } else { n - 1 }) % n;
+        if below {
+            self.show_dock(next, window, cx);
+            // The keys stay with this row.
+            self.dock_focused = true;
+            return;
+        }
+        self.panes[self.focused].active = next;
+        self.tab_scroll[self.focused].scroll_to_item(next);
+        self.refresh_git(cx);
+        cx.notify();
     }
 
     /// Zooms the map in front, or else the text.
     pub fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
-        let front = self.popups.last().map(|p| (100 + self.popups.len() - 1, p.tab.clone())).or_else(|| self.pane().tab().map(|t| (self.focused, t.clone())));
-        if let Some((slot, Tab::Note(path))) = front {
-            if let Some(map) = self.world.find_path(&path).filter(|&id| self.shows_map(id)).and_then(|id| self.world.map(id)) {
-                if factor == 0. {
-                    self.maps.remove(&path);
-                    cx.notify();
-                } else {
-                    self.zoom_map(&path, slot, map.ratio, factor, None, cx);
+        match self.front().map(|(slot, tab)| (slot, tab.clone())) {
+            Some((slot, Tab::Note(path))) => {
+                if let Some(map) = self.world.find_path(&path).filter(|&id| self.shows_map(id)).and_then(|id| self.world.map(id)) {
+                    return self.zoom_picture(&path, slot, map.ratio, factor, cx);
                 }
-                return;
             }
-        }
-        if let Some(Tab::Asset(path)) = self.popups.last().map(|p| &p.tab).or_else(|| self.pane().tab()).cloned().as_ref() {
-            let slot = if self.popups.is_empty() { self.focused } else { 100 + self.popups.len() - 1 };
-            if factor == 0. {
-                self.maps.remove(path);
-                cx.notify();
-            } else {
-                let ratio = self.ratio(path);
-                self.zoom_map(path, slot, ratio, factor, None, cx);
+            Some((slot, Tab::Asset(path))) => {
+                let ratio = self.ratio(&path);
+                return self.zoom_picture(&path, slot, ratio, factor, cx);
             }
-            return;
+            _ => {}
         }
+        self.zoom_text(factor, cx);
+    }
+
+    fn zoom_picture(&mut self, path: &PathBuf, slot: usize, ratio: f32, factor: f32, cx: &mut Context<Self>) {
+        if factor == 0. {
+            self.maps.remove(path);
+            cx.notify();
+        } else {
+            self.zoom_map(path, slot, ratio, factor, None, cx);
+        }
+    }
+
+    /// Steps the size of the text, up for a factor over 1. 0 is the normal size.
+    pub fn zoom_text(&mut self, factor: f32, cx: &mut Context<Self>) {
         use crate::settings::{TEXT, TEXT_LEAST, TEXT_MOST};
         self.text_size = if factor == 0. { TEXT } else if factor > 1. { (self.text_size + 1.).min(TEXT_MOST) } else { (self.text_size - 1.).max(TEXT_LEAST) };
         crate::settings::save(self.ui_scale, self.text_size);
@@ -1428,13 +1459,15 @@ impl Ned {
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            let _ = this.update_in(cx, |this, _, cx| this.load_folder(&path, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.load_folder(&path, window, cx));
         })
         .detach();
     }
 
-    pub fn load_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Ok(world) = World::open(path) else { return };
+    pub fn load_folder(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(world) = World::open(path) else { return self.say("Cannot open this folder.", cx) };
+        // What you had open is kept for the next time.
+        self.keep_session();
         self.layout = crate::ui::graph::layout(&world);
         self.chapter_titles = titles(&world);
         self.world = world;
@@ -1447,12 +1480,33 @@ impl Ned {
         self.source.clear();
         self.open_dirs.clear();
         self.listing.borrow_mut().clear();
+        // Filters, choices and graphs belong to the world that is gone.
+        self.facets.clear();
+        self.tag_filter = None;
+        self.filter = None;
+        self.expanded.clear();
+        self.closed_sections.clear();
+        self.webs.clear();
+        self.sims.borrow_mut().clear();
+        (self.travel_from, self.travel_to, self.month) = (None, None, None);
+        (self.picked_commit, self.git_note, self.noting, self.naming, self.target) = (None, None, None, None, None);
         self.panes = vec![Pane::default()];
         self.focused = 0;
+        self.dock = BottomTab::ALL.map(DockTab::Tool).to_vec();
+        (self.dock_on, self.dock_focused) = (0, false);
         self.watch(cx);
         crate::settings::set_recent(&self.world.root);
         self.closed.clear();
+        self.session.clear();
         self.arrive(cx);
+        // An idle shell moves to the new folder. One with a program stays.
+        if crate::tabs::program().is_none() {
+            self.terminal = None;
+            self.terminal_shown = None;
+            if self.dock.contains(&DockTab::Tool(BottomTab::Terminal)) {
+                self.start_terminal(window, cx);
+            }
+        }
         self.refresh_git(cx);
         cx.notify();
     }
@@ -1486,9 +1540,19 @@ impl Ned {
             }
         }))
         .on_action(cx.listener(|this, _: &TagGuide, _, cx| this.open_guide(cx)))
-        .on_action(cx.listener(|this, _: &ReopenTab, _, cx| this.reopen_tab(cx)))
-        .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_others(window, cx)))
-        .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link(cx)))
+        .on_action(cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_tab(window, cx)))
+        .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
+            if let Some(tab) = this.here().cloned() {
+                let place = if this.dock_focused && this.dock_doc().is_some() { Place::Dock } else { Place::Pane(this.focused) };
+                this.ask_close(place, DockTab::Doc(tab), Closing::Others, window, cx)
+            }
+        }))
+        .on_action(cx.listener(|this, _: &MoveTab, _, cx| this.swap_dock(cx)))
+        .on_action(cx.listener(|this, _: &CopyLink, _, cx| {
+            if let Some(path) = this.current_file() {
+                this.copy_link_to(&path, cx)
+            }
+        }))
         .on_action(cx.listener(|this, _: &Reveal, _, _| this.reveal()))
         .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
         .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
@@ -1498,11 +1562,12 @@ impl Ned {
                 this.settings_open = false;
                 this.sync_terminal(cx);
                 cx.notify();
-            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.view_menu.is_some() || this.filter_menu {
+            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.tab_menu.is_some() || this.view_menu.is_some() || this.filter_menu {
                 this.noting = None;
                 this.naming = None;
                 this.new_menu = false;
                 this.row_menu = None;
+                this.tab_menu = None;
                 this.view_menu = None;
                 this.filter_menu = false;
                 this.focus.focus(window, cx);
@@ -1525,16 +1590,21 @@ impl Ned {
         .on_action(cx.listener(|this, _: &UiZoomIn, window, cx| this.zoom_ui(0.1, window, cx)))
         .on_action(cx.listener(|this, _: &UiZoomOut, window, cx| this.zoom_ui(-0.1, window, cx)))
         .on_action(cx.listener(|this, _: &UiZoomReset, window, cx| this.zoom_ui(0., window, cx)))
-        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(true, cx)))
-        .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(false, cx)))
+        .on_action(cx.listener(|this, _: &NextTab, window, cx| this.cycle_tab(true, window, cx)))
+        .on_action(cx.listener(|this, _: &PrevTab, window, cx| this.cycle_tab(false, window, cx)))
         .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {
             if this.show_bottom {
                 this.show_bottom = false;
+                this.dock_focused = false;
                 this.focus.focus(window, cx);
                 this.sync_terminal(cx);
                 cx.notify();
             } else {
-                this.set_bottom(this.bottom, window, cx);
+                if this.dock.is_empty() {
+                    this.set_bottom(BottomTab::Terminal, window, cx);
+                } else {
+                    this.show_dock(this.dock_on, window, cx);
+                }
             }
         }))
         .on_action(cx.listener(|this, _: &ToggleRight, _, cx| {
@@ -1552,7 +1622,12 @@ impl Ned {
         .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
             // A popup is in front, so it closes first.
             if this.popups.is_empty() {
-                this.ask_close_tab(this.focused, this.pane().active, window, cx)
+                let below = this.dock_focused && this.show_bottom;
+                let place = if below { Place::Dock } else { Place::Pane(this.focused) };
+                let on = if below { this.dock_on } else { this.pane().active };
+                if let Some(tab) = this.row_of(place).into_iter().nth(on) {
+                    this.ask_close(place, tab, Closing::This, window, cx)
+                }
             } else {
                 this.ask_close_popup(this.popups.len() - 1, window, cx)
             }

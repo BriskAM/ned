@@ -1,7 +1,8 @@
 //! The panes with their tabs, path line and reading view.
 
-use super::{chip, icon, icon_button, kind_icon};
+use super::{chip, icon_button};
 use crate::app::{Ned, Tab};
+use crate::tabs::{DockTab, DragTab};
 use gpui_kit::component::input::Input;
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -10,7 +11,7 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::*;
-use ned_core::{Id, World};
+use ned_core::{Id, World, dock::Place};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -118,7 +119,7 @@ impl Ned {
 
     fn pane_view(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let pane = &self.panes[index];
-        let focused = self.focused == index;
+        let focused = self.focused == index && !self.dock_focused;
 
         let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_sm();
         let arrow = |name: &'static str, glyph, back: bool, can: bool, cx: &mut Context<Self>| {
@@ -135,58 +136,11 @@ impl Ned {
                 .child(arrow("forward", IconName::ArrowRight, false, !pane.forward.is_empty(), cx)),
         );
         for (i, tab) in pane.tabs.iter().enumerate() {
-            let (path, changed) = match tab {
-                Tab::Note(path) | Tab::Asset(path) | Tab::File(path) => (path, false),
-                Tab::Diff { path, .. } => (path, true),
-            };
-            let note = self.world.find_path(path).map(|id| self.world.note(id));
-            let file = matches!(tab, Tab::Asset(_) | Tab::File(_)).then(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
-            let title = file.or_else(|| note.map(|n| n.title.clone())).unwrap_or_else(|| "(gone)".to_string());
-            let kind = note.map_or(ned_core::Kind::Note, |n| n.kind);
-            let on = i == pane.active;
-            tabs = tabs.child(
-                div()
-                    .id(("tab", index * 1000 + i))
-                    .flex()
-                    .flex_none()
-                    .group("tab")
-                    .h_full()
-                    .items_center()
-                    .gap_2()
-                    .pl_4()
-                    .pr_2()
-                    .border_r_1()
-                    .border_color(p.border)
-                    .cursor_pointer()
-                    .text_color(if on { p.text } else { p.muted })
-                    .when(on, |d| d.bg(p.editor))
-                    .when(!on, |d| d.border_b_1())
-                    .child({
-                        let colour = if on && focused { p.text } else { p.muted };
-                        match tab {
-                            _ if changed => icon(IconName::GitCompare, colour),
-                            Tab::Asset(_) => self.path_icon(path, IconName::Image, colour, p),
-                            Tab::File(_) => self.path_icon(path, IconName::File, colour, p),
-                            _ => self.path_icon(path, kind_icon(kind), colour, p),
-                        }
-                    })
-                    .child(title)
-                    .when(self.dirty(path), |d| d.child(div().size(rems(6./14.)).rounded_full().bg(p.yellow)))
-                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().when(!on, |d| d.invisible().group_hover("tab", |s| s.visible())).child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.ask_close_tab(index, i, window, cx);
-                    })))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.focused = index;
-                        this.panes[index].active = i;
-                        this.refresh_git(cx);
-                        cx.notify();
-                    })),
-            );
+            tabs = tabs.child(self.tab(Place::Pane(index), i, &DockTab::Doc(tab.clone()), i == pane.active, focused, p, cx));
         }
 
         // The line under the tabs runs on to the edge of the pane.
-        tabs = tabs.child(div().flex_1().h_full().border_b_1().border_color(p.border));
+        tabs = tabs.child(self.tab_rest(Place::Pane(index), p, cx));
 
         let crumb = pane.tab().map(|tab| {
             let (Tab::Note(path) | Tab::Asset(path) | Tab::File(path) | Tab::Diff { path, .. }) = tab;
@@ -203,27 +157,7 @@ impl Ned {
 
         let body = match pane.tab() {
             None => div().size_full().flex().items_center().justify_center().text_color(p.muted).child("⌘K to search the world").into_any_element(),
-            Some(Tab::Diff { text, path, rev }) => {
-                let (path, rev) = (path.clone(), rev.clone());
-                let restore = super::button(("restore", index), p)
-                    .child("Restore this version")
-                    .on_click(cx.listener(move |this, _, window, cx| this.restore_file(rev.clone(), path.clone(), window, cx)));
-                div()
-                    .id(("diff", index))
-                    .size_full()
-                    .overflow_y_scroll()
-                    .px_8()
-                    .py_4()
-                    .child(div().flex().pb_3().text_sm().child(restore))
-                    .child(super::right::diff_text(text, p))
-                    .into_any_element()
-            }
-            Some(Tab::Note(path)) => match self.world.find_path(path) {
-                Some(id) => self.note_body(index, id, p, cx),
-                None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
-            },
-            Some(Tab::Asset(path)) => self.asset_view(index, path, p, cx),
-            Some(Tab::File(path)) => self.file_view(index, path, p, cx),
+            Some(tab) => self.tab_body(index, tab, p, cx),
         };
 
         div()
@@ -266,7 +200,41 @@ impl Ned {
             .children((focused && self.noting.is_some() && pane.tab().is_some_and(|t| matches!(t, Tab::Note(path) if Some(path) == self.noting.as_ref()))).then(|| {
                 div().flex_none().px_3().py_1().border_b_1().border_color(p.border).child(Input::new(&self.note_input).appearance(false))
             }))
-            .child(div().flex_1().min_h_0().child(body))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .drag_over::<DragTab>(move |s, _, _, _| s.bg(p.accent.opacity(0.08)))
+                    .on_drop(cx.listener(move |this, drag: &DragTab, _, cx| this.move_tab(drag.from, drag.tab.clone(), Place::Pane(index), None, cx)))
+                    .child(body),
+            )
+    }
+
+    /// What a tab shows, in a pane or in the bottom panel.
+    pub(super) fn tab_body(&self, slot: usize, tab: &Tab, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match tab {
+            Tab::Diff { text, path, rev } => {
+                let (path, rev) = (path.clone(), rev.clone());
+                let restore = super::button(("restore", slot), p)
+                    .child("Restore this version")
+                    .on_click(cx.listener(move |this, _, window, cx| this.restore_file(rev.clone(), path.clone(), window, cx)));
+                div()
+                    .id(("diff", slot))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_8()
+                    .py_4()
+                    .child(div().flex().pb_3().text_sm().child(restore))
+                    .child(super::right::diff_text(text, p))
+                    .into_any_element()
+            }
+            Tab::Note(path) => match self.world.find_path(path) {
+                Some(id) => self.note_body(slot, id, p, cx),
+                None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
+            },
+            Tab::Asset(path) => self.asset_view(slot, path, p, cx),
+            Tab::File(path) => self.file_view(slot, path, p, cx),
+        }
     }
 
     /// Says that the file of the open tab is not saved.
@@ -392,7 +360,7 @@ impl Ned {
     }
 
     /// Switches a Markdown file between its reading view and its source.
-    fn source_button(&self, pane: usize, path: &std::path::Path, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn source_button(&self, pane: usize, path: &std::path::Path, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let path = path.to_path_buf();
         super::hint_key(icon_button(("source", pane), IconName::Code, self.source.contains(&path), p), "Markdown source", crate::ToggleSource).on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&path, cx)))
     }

@@ -209,11 +209,6 @@ impl Ned {
             .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, _| this.drop_dot(&up)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(move |this, _, _, _| this.drop_dot(&out)));
 
-        let neighbours: HashMap<Id, Vec<Id>> = web.edges.iter().fold(HashMap::new(), |mut map, e| {
-            map.entry(web.dots[e.a].id).or_insert_with(Vec::new).push(web.dots[e.b].id);
-            map.entry(web.dots[e.b].id).or_insert_with(Vec::new).push(web.dots[e.a].id);
-            map
-        });
         area = area.on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
             let view = this.web_view(&dragging);
             let Some((dot, last)) = view.drag else { return };
