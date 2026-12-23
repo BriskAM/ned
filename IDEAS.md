@@ -52,7 +52,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Rename a note; every link follows | done |
 | One `context` command: all facts of a note in one call, for an agent | done |
 | Cmd K shows the matching line of a text search | done |
-| Cmd K offers to make the note when nothing matches | open |
+| Cmd K offers to make the note when nothing matches | done |
 | Claims: what is true, who lies, who believes it (good for a mystery) | open |
 | Family tree from parents and partners | open |
 | Ages on the timeline | open |
@@ -104,3 +104,8 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Filters that differ for each kind | done |
 | Drag tabs along a row, between panes and into the bottom panel | done |
 | Notes in the bottom panel; close and reopen each bottom tab | done |
+| Go to a heading; search opens a note at the match | done |
+| Notes keep their place when you change tabs, fold or edit elsewhere | done |
+| Word counts for the note and the manuscript | done |
+| Drag a tab to the edge of a pane to split it | open |
+| A daily word goal | open |

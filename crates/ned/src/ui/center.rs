@@ -308,6 +308,10 @@ impl Ned {
         page
     }
 
+    pub(super) fn page_text(&self, id: Id, p: Palette) -> SharedString {
+        self.page(id, p).text
+    }
+
     /// The tags of a note, at the end of its path line.
     fn tag_bar(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Div {
         let note = self.world.note(id);
@@ -423,7 +427,8 @@ impl Ned {
         let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
         let (links, path) = (folder.clone(), note.path.clone());
 
-        let view = TextView::markdown(("read", pane * 100_000 + id), text).style(prose(p))
+        let held = self.read_state(pane, &path, &text, cx);
+        let view = TextView::new(&held).style(prose(p))
             .selectable(true)
             .scrollable(true)
             .image_source(move |uri| {

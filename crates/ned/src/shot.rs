@@ -347,6 +347,8 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
                 cx.notify();
             }),
         });
+        // A long text starts to load when it is first drawn.
+        let _ = window.update(cx, |_, window, cx| window.draw(cx).clear(cx));
         wait(cx).await;
         let _ = window.update(cx, |_, window, cx| {
             window.refresh();

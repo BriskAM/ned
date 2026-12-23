@@ -293,7 +293,12 @@ impl ParsedDocument {
 
         let blocks = &self.blocks;
         if list_state.item_count() != blocks.len() {
+            // ned: a fold or a change on disk keeps the place of the reader.
+            let top = list_state.logical_scroll_top();
             list_state.reset(blocks.len());
+            if top.item_ix < blocks.len() {
+                list_state.scroll_to(top);
+            }
         }
 
         div().size_full().child(

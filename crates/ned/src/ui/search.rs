@@ -23,6 +23,7 @@ macro_rules! commands {
 pub const COMMANDS: &[Command] = commands![
     ("Settings", OpenSettings),
     ("Search notes and files", Search),
+    ("Go to a heading of this note", GoToHeading),
     ("New note from a template", NewNote),
     ("Save", Save),
     ("Close tab", CloseTab),
@@ -89,9 +90,7 @@ impl Ned {
         if results.is_empty() {
             list = list.child(div().px_2().py_1().text_color(p.muted).child("No match"));
         }
-        // For a hit in the text, show the line that has the words.
-        let words: Vec<String> = self.search.read(cx).value().to_lowercase().split_whitespace().filter(|w| !w.starts_with('#') && w.len() > 1).map(String::from).collect();
-        let words = words.join(" ");
+        let typed = self.search.read(cx).value();
         let mut section = String::new();
         // Where each hit sits in the list, for scrolling to it.
         let mut places = Vec::with_capacity(count);
@@ -118,14 +117,12 @@ impl Ned {
             list = list.child(match found.hit {
                 Hit::Note(id) => {
                     let note = self.world.note(id);
-                    let named = note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words));
-                    let text = (!named).then(|| note.text.lines().find(|l| l.to_lowercase().contains(&words))).flatten();
-                    let text: Option<String> = text.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
+                    // For a hit in the text, show the line that has the words.
+                    let text = self.found_in(id, &typed).map(|f| f.0);
                     line.child(self.note_icon(id, p.muted, p))
-                        .child(note.title.clone())
+                        .child(div().flex_none().child(note.title.clone()))
                         .child(tag_dots(&self.world, id, p))
-                        .children(text.map(|l| div().min_w_0().overflow_hidden().text_sm().text_color(p.muted).child(l)))
-                        .child(div().flex_1())
+                        .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.muted).children(text))
                         .child(side(note.kind.title().into()))
                 }
                 Hit::File(path) => {
@@ -137,6 +134,12 @@ impl Ned {
                     let (label, action) = COMMANDS[n];
                     line.child(label).child(div().flex_1()).children(Kbd::binding_for_action(action().as_ref(), None, window))
                 }
+                Hit::Heading(id, n) => {
+                    let head = &self.world.note(id).parsed.headings[n];
+                    let depth = head.level.saturating_sub(1) as f32;
+                    line.pl(rems(0.5 + depth * 0.875)).child(icon(IconName::Hash, p.muted)).child(div().min_w_0().truncate().child(ned_core::md::plain(&head.text)))
+                }
+                Hit::Make(template, name) => line.child(icon(IconName::Plus, p.muted)).child(div().min_w_0().truncate().child(name)).child(div().flex_1()).child(side(template)),
                 Hit::Query(query) => line.child(icon(IconName::Search, p.muted)).child(query),
             });
         }

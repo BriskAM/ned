@@ -27,7 +27,7 @@ impl Ned {
         if !self.expanded.contains(&note.path) {
             return;
         }
-        items.extend(note.parsed.headings.iter().filter(|h| h.level > 1).map(|h| Item::Heading(id, h.level, h.text.clone().into())));
+        items.extend(note.parsed.headings.iter().enumerate().filter(|(_, h)| h.level > 1).map(|(n, h)| Item::Heading(id, n, h.level, ned_core::md::plain(&h.text).into())));
         let residents = self.world.residents(id);
         if !residents.is_empty() {
             items.push(Item::Caption("People here".into()));
@@ -286,12 +286,12 @@ impl Ned {
                     cx.notify();
                 })),
             &Item::Note(id) => self.note_item(i, id, p, cx),
-            Item::Heading(id, level, text) => {
-                let id = *id;
+            Item::Heading(id, n, level, text) => {
+                let (id, n) = (*id, *n);
                 Self::level(i, 1 + usize::from(*level).max(1), p)
                     .child(icon(IconName::Hash, p.muted))
                     .child(div().min_w_0().truncate().text_color(p.muted).child(text.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| this.open_heading(id, n, event.modifiers().platform, cx)))
             }
             Item::Caption(text) => Self::level(i, 2, p).child(caption(text.clone(), p).p_0()),
             Item::Section { name, open, count, colour } => {
@@ -403,7 +403,7 @@ impl Ned {
 pub enum Item {
     Group { kind: Kind, open: bool, count: usize },
     Note(Id),
-    Heading(Id, u8, SharedString),
+    Heading(Id, usize, u8, SharedString),
     Caption(SharedString),
     Section { name: SharedString, open: bool, count: usize, colour: Option<String> },
     Link(Id, SharedString),

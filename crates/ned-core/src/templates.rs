@@ -43,6 +43,20 @@ pub fn names(root: &Path) -> Vec<String> {
     own
 }
 
+/// Whether a new note can have this name.
+pub fn good_name(name: &str) -> bool {
+    !name.trim().is_empty() && !name.contains(['/', '\\', '[', ']', '|', '#']) && !name.starts_with('.')
+}
+
+/// The templates that make a note of the story, not a table.
+pub fn for_notes(root: &Path) -> Vec<String> {
+    let place = |n: &str| STANDARD.iter().position(|t| t.0 == n);
+    let mut out: Vec<String> = names(root).into_iter().filter(|n| place(n).is_none_or(|i| i < 6)).collect();
+    // The usual ones first, and then those that a world added.
+    out.sort_by_key(|n| place(n).unwrap_or(STANDARD.len()));
+    out
+}
+
 fn text(root: &Path, name: &str) -> Option<String> {
     let own = std::fs::read_to_string(root.join(FOLDER).join(format!("{name}.md"))).ok();
     own.or_else(|| STANDARD.iter().find(|t| t.0.eq_ignore_ascii_case(name)).map(|t| t.1.to_string()))
@@ -67,7 +81,7 @@ fn folder(root: &Path, kind: Kind) -> PathBuf {
 /// Makes a note from a template. The `type` in its header picks the folder. A
 /// file that is there stays as it is.
 pub fn create(root: &Path, template: &str, name: &str) -> Result<PathBuf, String> {
-    if name.trim().is_empty() || name.contains(['/', '\\', '[', ']', '|', '#']) || name.starts_with('.') {
+    if !good_name(name) {
         return Err(format!("\"{name}\" cannot be a file name"));
     }
     let body = text(root, template).ok_or_else(|| format!("there is no template named {template}"))?;

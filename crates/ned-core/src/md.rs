@@ -205,6 +205,32 @@ pub fn targets(value: &str) -> Vec<String> {
     links.into_iter().map(|l| l.target).collect()
 }
 
+/// How many words a note has, without its header and its marks.
+pub fn words(text: &str) -> usize {
+    crate::front::body(text).split_whitespace().filter(|w| w.chars().any(char::is_alphanumeric)).count()
+}
+
+/// The part of a line around a word, for a list of results. `word` is in lower
+/// case. The cut ends are marked.
+pub fn excerpt(line: &str, word: &str, width: usize) -> String {
+    let text = plain(line.trim().trim_start_matches(['-', '#', '|', '>', ' ']).trim_end_matches(['|', ' '])).replace("**", "").replace('|', "·");
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= width {
+        return text;
+    }
+    let low: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+    let want: Vec<char> = word.chars().collect();
+    let at = if want.is_empty() { 0 } else { low.windows(want.len()).position(|w| w == want).unwrap_or(0) };
+    // A third of the room goes before the word, and the cut is between words.
+    let mut from = at.saturating_sub(width / 3);
+    while from > 0 && from < at && !chars[from - 1].is_whitespace() {
+        from += 1;
+    }
+    let to = (from + width).min(chars.len());
+    let body: String = chars[from..to].iter().collect();
+    format!("{}{}{}", if from > 0 { "…" } else { "" }, body.trim(), if to < chars.len() { "…" } else { "" })
+}
+
 /// A cell with its link brackets removed.
 pub fn plain(value: &str) -> String {
     let mut links = Vec::new();
@@ -218,4 +244,23 @@ pub fn plain(value: &str) -> String {
     }
     out.push_str(&value[at..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_leave_out_the_header_and_the_marks() {
+        assert_eq!(words("---\ntags: [a, b]\n---\n# The end\n\n- one — two\n"), 4);
+    }
+
+    #[test]
+    fn an_excerpt_shows_the_word_it_is_for() {
+        assert_eq!(excerpt("| **Home** | [[Pell|the town]] |", "pell", 40), "Home · the town");
+        let line = "- She walked for a long time along the wall before the Lantern went out over the harbour";
+        let got = excerpt(line, "lantern", 36);
+        assert!(got.starts_with('…') && got.ends_with('…') && got.contains("Lantern"), "{got}");
+        assert_eq!(excerpt(line, "zzz", 10), "She walked…");
+    }
 }

@@ -198,6 +198,8 @@ pub struct TextViewState {
     rendered_index: Arc<OnceLock<RenderedIndex>>,
     range_highlights: Option<Arc<RangeHighlightFrame>>,
     pub(super) pending_reveal: Option<PendingReveal>,
+    /// ned: the source offset to bring to the top once the text is parsed.
+    pending_top: Option<usize>,
     pub(super) selection_revision: usize,
     compatible_layout_update: bool,
     layout_text_style: Option<(gpui::TextStyle, Pixels)>,
@@ -306,6 +308,7 @@ impl TextViewState {
             rendered_index: Arc::default(),
             range_highlights: None,
             pending_reveal: None,
+            pending_top: None,
             selection_revision: 0,
             compatible_layout_update: false,
             layout_text_style: None,
@@ -435,6 +438,12 @@ impl TextViewState {
         }
         self.element_text = Some(text.clone());
         self.set_text(text, cx);
+    }
+
+    /// ned: put the block that holds `offset` of the source at the top.
+    pub fn scroll_to_source(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.pending_top = Some(offset);
+        cx.notify();
     }
 
     /// Append partial text content to the existing text.
@@ -1538,6 +1547,16 @@ impl Render for TextViewState {
                     TextSelection::clear(window, cx);
                 }
             });
+        if !self.is_parsing()
+            && let Some(offset) = self.pending_top.take()
+        {
+            let blocks = &self.parsed_content.document.blocks;
+            let at = blocks.iter().rposition(|b| b.span().is_some_and(|s| s.start <= offset));
+            self.list_state.scroll_to(gpui::ListOffset {
+                item_ix: at.unwrap_or(0),
+                offset_in_item: px(0.),
+            });
+        }
         // After `render_root`, which resets the list when the block count
         // changed other than by an append, and with it the scroll position.
         if let Some(block_ix) = reveal_block {

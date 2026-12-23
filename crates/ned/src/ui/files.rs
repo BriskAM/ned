@@ -10,8 +10,8 @@ use crate::theme::Palette;
 use crate::{OpenNote, OpenPath, ToggleFold};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::highlighter::Language;
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::cell::RefCell;
@@ -297,6 +297,7 @@ impl Ned {
     /// Drops the made pages, after a change of the text, the world or a fold.
     pub fn forget_pages(&mut self) {
         self.pages.borrow_mut().clear();
+        self.manuscript.set(None);
         self.views.retain(|_, v| !matches!(v, FileView::Markdown { .. }));
     }
 
@@ -327,6 +328,7 @@ impl Ned {
             .collect();
         self.views.retain(|k, _| open.contains(&k.1));
         self.docs.retain(|path, doc| open.contains(path) || doc.dirty());
+        self.reads.borrow_mut().retain(|k, _| open.contains(&k.1));
         for key in wanted {
             let code = self.source.contains(&key.1) || !markdown(&key.1);
             match self.views.get_mut(&key) {
@@ -351,6 +353,41 @@ impl Ned {
             };
             self.views.insert(key, view);
         }
+        if let Some((slot, path, n)) = self.jump.take() {
+            self.show_heading(slot, path, n, window, cx);
+        }
+    }
+
+    /// Brings a heading of an open note to the top of its view.
+    fn show_heading(&mut self, slot: usize, path: PathBuf, n: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.world.find_path(&path) else { return };
+        if let Some(FileView::Code { editor, .. }) = self.views.get(&(slot, path.clone())) {
+            let Some(line) = self.world.note(id).parsed.headings.get(n).map(|h| h.line as u32 - 1) else { return };
+            editor.clone().update(cx, |state, cx| state.set_cursor_position(Position::new(line, 0), window, cx));
+            return;
+        }
+        // The heading may be in a closed section.
+        if self.folds.remove(&path).is_some_and(|f| !f.is_empty()) {
+            self.forget_pages();
+        }
+        let p = self.palette(cx);
+        let text = self.page_text(id, p);
+        if let Some(at) = ned_core::fold::heading_at(&text, n) {
+            self.read_state(slot, &path, &text, cx).update(cx, |state, cx| state.scroll_to_source(at, cx));
+        }
+    }
+
+    /// The reading view of a file keeps its place while other tabs are shown.
+    pub(super) fn read_state(&self, slot: usize, path: &Path, text: &str, cx: &mut Context<Self>) -> Entity<TextViewState> {
+        let mut reads = self.reads.borrow_mut();
+        let state = reads.entry((slot.min(100), path.to_path_buf())).or_insert_with(|| {
+            let state = cx.new(|cx| TextViewState::markdown(text, cx));
+            // Long text is parsed aside, and shows when it is ready.
+            cx.observe(&state, |_, _, cx| cx.notify()).detach();
+            state
+        });
+        state.update(cx, |state, cx| state.set_text(text, cx));
+        state.clone()
     }
 
     /// The source of a file, highlighted, to read and to change.
@@ -388,11 +425,12 @@ impl Ned {
         }
         match self.views.get(&(slot.min(100), path.to_path_buf())) {
             Some(FileView::Markdown { page, keys }) => {
-                let (page, keys) = (page.clone(), keys.clone());
+                let keys = keys.clone();
                 let folder = path.parent().map(PathBuf::from).unwrap_or_default();
+                let held = self.read_state(slot, path, page, cx);
                 let path = path.to_path_buf();
                 let images = folder.clone();
-                let view = TextView::markdown(("file", slot), page).style(super::center::prose(p))
+                let view = TextView::new(&held).style(super::center::prose(p))
                     .selectable(true)
                     .scrollable(true)
                     .image_source(move |uri| if uri.contains("://") { ImageSource::from(uri.clone()) } else { ImageSource::from(images.join(uri.as_ref())) })

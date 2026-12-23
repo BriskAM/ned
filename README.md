@@ -23,13 +23,17 @@ This is an early prototype.
 - A `templates/` folder with one standard file for each kind of note and table. The + button makes a note from one.
 - A `guide/` folder that tells an agent how the files are read, if it wants to know.
 - Checkpoints: ⌥⌘S, or `ned checkpoint`, commits everything. ned also keeps the files by itself while they change, apart from your branches, and can put a file or the whole folder back.
-- Rename and delete with a right click. A rename repairs the links, and a delete goes to the Trash.
+- A right click on a file or a tab has the rest: second pane, bottom panel, link, icon, tags, rename and delete. A rename repairs the links, and a delete goes to the Trash.
 - ⌘K searches the names of all files too, and ned opens your last folder.
 - Two zoom levels, one for the text and one for the rest of the window.
 - Pickers in the title bar for folders, worktrees and branches. A git panel with Changes and History, staging, stash and push.
 - Graphs you can drag and zoom, where dots push apart and busy notes sit in the middle, and a map drawn as a graph of places and distances.
 - Hints with keyboard shortcuts on the buttons.
 - A settings panel (⌘,) and a command list (⇧⌘P, or `>` in search) that shows every action with its keys.
+- Search shows the line that has your words, and opens the note at that heading. `@` lists the headings of the open note.
+- Type a name that no note has, and search offers to make the note from a template. `c Ada` makes a character.
+- The status bar counts the words of the open note. Its hint has the count of the manuscript.
+- Each note keeps its place while you look at others.
 - Search remembers. Before you type it shows recent searches, recent files and notes related to the open one; later it puts what you use often first. This is kept outside the world folder.
 - Tabs come back when ned starts, and a closed tab comes back with ⇧⌘T.
 - Drag a tab along its row, to the other pane, or down into the bottom panel, where a note stays open next to the main view. Every bottom tab can close too; its button in the status bar brings it back.
@@ -57,6 +61,9 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 |---|---|
 | ⌘K, ⌘P or ⇧⌘F | Search |
 | ⇧⌘P | Command list |
+| ⇧⌘K | Go to a heading of this note |
+| ⌘Enter in search | Open in a popup |
+| Enter in the commit message | Commit |
 | ⌘, | Settings |
 | ⇧⌘T | Reopen the closed tab |
 | ⇧⌘C | Copy a link to the note |

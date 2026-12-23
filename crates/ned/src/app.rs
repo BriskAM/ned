@@ -4,8 +4,9 @@ use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::tabs::{Closing, DockTab};
 use crate::ui::popup::Popup;
-use crate::{MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{GoToHeading, MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
 use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
 use ned_core::dock::{Place, Saved, Session};
@@ -42,6 +43,10 @@ pub enum Hit {
     Command(usize),
     /// A search that was made before.
     Query(String),
+    /// A heading of a note, by its number.
+    Heading(Id, usize),
+    /// A new note: the template and the name.
+    Make(String, String),
 }
 
 /// One line of the search box, and the heading that it is under.
@@ -241,6 +246,12 @@ pub struct Ned {
     pub listing: crate::ui::files::Listing,
     pub views: std::collections::HashMap<(usize, PathBuf), crate::ui::files::FileView>,
     pub docs: std::collections::HashMap<PathBuf, crate::ui::files::Doc>,
+    /// The place and the parsed text of each reading view.
+    pub reads: std::cell::RefCell<std::collections::HashMap<(usize, PathBuf), Entity<TextViewState>>>,
+    /// The heading to bring into view: the slot, the file and its number.
+    pub jump: Option<(usize, PathBuf, usize)>,
+    /// The words and the number of the chapters, once counted.
+    pub manuscript: std::cell::Cell<Option<(usize, usize)>>,
     /// The disk count that the open files are from.
     pub docs_seen: u64,
     /// Counts changes on disk, so that open files are read again.
@@ -269,6 +280,13 @@ pub struct Ned {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The words of a search, without its kind letter, tags and icons.
+fn search_words(query: &str) -> String {
+    let query = query.trim_start().to_lowercase();
+    let rest = ["c ", "l ", "e ", "o ", "p "].iter().find_map(|k| query.strip_prefix(k)).unwrap_or(&query);
+    rest.split_whitespace().filter(|w| !w.starts_with(['#', ':'])).collect::<Vec<_>>().join(" ")
+}
+
 fn titles(world: &World) -> Vec<String> {
     world.chapters().into_iter().map(|id| world.note(id).title.clone()).collect()
 }
@@ -279,7 +297,7 @@ impl Ned {
             eprintln!("ned: {error:#}");
             std::process::exit(2);
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. > command, c character, l location, #tag, :icon"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. > command, c character, l location, #tag, :icon, @ heading"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let picker = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
@@ -419,6 +437,9 @@ impl Ned {
             listing: Default::default(),
             views: Default::default(),
             docs: Default::default(),
+            reads: Default::default(),
+            jump: None,
+            manuscript: Default::default(),
             docs_seen: 0,
             disk: 0,
             folds: Default::default(),
@@ -663,13 +684,7 @@ impl Ned {
                 Ok(())
             }
             Naming::Rename(path) => self.rename(path, &name, cx),
-            Naming::New(template) => ned_core::templates::create(&self.world.root, template, &name).map(|path| {
-                self.set_view(ned_core::View::default(), cx);
-                self.listing.borrow_mut().clear();
-                let path = path.canonicalize().unwrap_or(path);
-                self.source.insert(path.clone());
-                self.open_path(path, false, cx);
-            }),
+            Naming::New(template) => self.make_note(template, &name, cx),
         };
         match done {
             Ok(()) => {
@@ -680,6 +695,38 @@ impl Ned {
             Err(error) => self.say(error, cx),
         }
         cx.notify();
+    }
+
+    /// Makes a note from a template and opens its source.
+    fn make_note(&mut self, template: &str, name: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let path = ned_core::templates::create(&self.world.root, template, name)?;
+        self.set_view(ned_core::View::default(), cx);
+        self.listing.borrow_mut().clear();
+        let path = path.canonicalize().unwrap_or(path);
+        self.source.insert(path.clone());
+        self.open_path(path, false, cx);
+        Ok(())
+    }
+
+    /// Opens a note at a heading, in a popup or in a tab.
+    pub fn open_heading(&mut self, id: Id, n: usize, popup: bool, cx: &mut Context<Self>) {
+        if popup { self.open_popup(id, cx) } else { self.open(id, cx) }
+        let path = self.world.note(id).path.clone();
+        if self.world.map(id).is_some() && self.shows_map(id) && !self.source.contains(&path) {
+            self.map_flipped.insert(path.clone());
+        }
+        self.jump = Some((if popup { 100 } else { self.focused }, path, n));
+        cx.notify();
+    }
+
+    /// The words of the manuscript and its number of chapters.
+    pub fn manuscript_words(&self) -> (usize, usize) {
+        self.manuscript.get().unwrap_or_else(|| {
+            let chapters = self.world.chapters();
+            let all = (chapters.iter().map(|&id| ned_core::md::words(&self.world.note(id).text)).sum(), chapters.len());
+            self.manuscript.set(Some(all));
+            all
+        })
     }
 
     /// The view that suits a file of the folder.
@@ -976,6 +1023,11 @@ impl Ned {
         if typed.trim().is_empty() {
             return self.search_start();
         }
+        if let Some(rest) = typed.strip_prefix('@') {
+            let Some(id) = self.current() else { return Vec::new() };
+            let heads = self.world.note(id).parsed.headings.iter().enumerate();
+            return heads.filter(|(_, h)| rest.split_whitespace().all(|w| h.text.to_lowercase().contains(w))).map(|(n, _)| found(&self.world.note(id).title, Hit::Heading(id, n))).collect();
+        }
         let only_files = typed.strip_prefix("f ");
         let mut notes = if only_files.is_some() { Vec::new() } else { self.note_hits(cx) };
         let query = only_files.unwrap_or(&typed).trim();
@@ -1007,9 +1059,28 @@ impl Ned {
             let near = ned_core::history::related(&self.world, id, &self.history, now());
             out.extend(near.into_iter().filter(|n| !notes.contains(n)).take(5).map(|n| found(&title, Hit::Note(n))));
         }
+        out.extend(self.makes(&value).into_iter().map(|hit| found("Make a note", hit)));
         let before = self.history.queries.iter().filter(|q| q.to_lowercase().starts_with(&typed) && q.to_lowercase() != typed.trim());
         out.extend(before.take(2).map(|q| found("Searched before", Hit::Query(q.clone()))));
         out
+    }
+
+    /// The notes that the search text could be the name of, when none has it.
+    fn makes(&self, typed: &str) -> Vec<Hit> {
+        let typed = typed.trim();
+        let kinds = [("c ", "Character"), ("l ", "Place"), ("o ", "Object"), ("p ", "Plan")];
+        let only = kinds.iter().find(|k| typed.get(..2).is_some_and(|t| t.eq_ignore_ascii_case(k.0)));
+        let name = only.map_or(typed, |_| typed[2..].trim());
+        let other = ["e ", "f "].iter().any(|k| typed.to_lowercase().starts_with(k));
+        let low = name.to_lowercase();
+        let known = self.world.notes.iter().any(|n| n.title.to_lowercase().contains(&low) || n.aliases.iter().any(|a| a.to_lowercase().contains(&low)));
+        if other || known || name.starts_with(':') || name.chars().count() < 3 || !ned_core::templates::good_name(name) {
+            return Vec::new();
+        }
+        match only {
+            Some(kind) => vec![Hit::Make(kind.1.into(), name.into())],
+            None => ned_core::templates::for_notes(&self.world.root).into_iter().map(|t| Hit::Make(t, name.into())).collect(),
+        }
     }
 
     /// What the search box shows before you type.
@@ -1100,18 +1171,41 @@ impl Ned {
             return;
         }
         let query = self.search.read(cx).value().to_string();
-        if self.options.remember && !query.trim_start().starts_with('>') {
+        if self.options.remember && !query.trim_start().starts_with(['>', '@']) && !matches!(hit, Hit::Make(..)) {
             self.history.searched(&query);
             crate::settings::write_world("history", &self.world.root, self.history.text());
         }
         self.close_search(window, cx);
         match hit {
-            Hit::Note(id) if split => self.open_popup(id, cx),
-            Hit::Note(id) => self.open(id, cx),
+            Hit::Note(id) => match self.found_in(id, &query) {
+                Some((_, Some(n))) => self.open_heading(id, n, split, cx),
+                _ if split => self.open_popup(id, cx),
+                _ => self.open(id, cx),
+            },
+            Hit::Heading(id, n) => self.open_heading(id, n, split, cx),
+            Hit::Make(template, name) => {
+                if let Err(error) = self.make_note(&template, &name, cx) {
+                    self.say(error, cx);
+                }
+            }
             Hit::File(path) => self.open_path(path, split, cx),
             Hit::Command(i) => window.dispatch_action((crate::ui::COMMANDS[i].1)(), cx),
             Hit::Query(_) => {}
         }
+    }
+
+    /// For a note that has the words only in its text: that line, and the
+    /// number of the heading it is under.
+    pub fn found_in(&self, id: Id, query: &str) -> Option<(String, Option<usize>)> {
+        let words = search_words(query);
+        let note = self.world.note(id);
+        if words.is_empty() || note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words)) {
+            return None;
+        }
+        let (at, line) = note.text.lines().enumerate().find(|(_, l)| l.to_lowercase().contains(&words))?;
+        // The title is where a note opens anyway.
+        let head = note.parsed.headings.iter().rposition(|h| h.line <= at + 1).filter(|&n| n > 0);
+        Some((ned_core::md::excerpt(line, &words, 64), head))
     }
 
     fn watch(&mut self, cx: &mut Context<Self>) {
@@ -1525,6 +1619,7 @@ impl Ned {
         root.on_action(cx.listener(|this, _: &Search, window, cx| {
             if this.search_open { this.close_search(window, cx) } else { this.open_search("", window, cx) }
         }))
+        .on_action(cx.listener(|this, _: &GoToHeading, window, cx| if this.current().is_some() { this.open_search("@", window, cx) } else { this.say("Open a note first.", cx) }))
         .on_action(cx.listener(|this, _: &Commands, window, cx| {
             if this.search_open { this.close_search(window, cx) } else { this.open_search(">", window, cx) }
         }))

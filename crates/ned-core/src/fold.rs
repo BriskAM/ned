@@ -34,6 +34,12 @@ fn plain_name(name: &str) -> String {
     out.replace('[', "")
 }
 
+/// The byte where heading number `n` of a text starts.
+pub fn heading_at(text: &str, n: usize) -> Option<usize> {
+    let line = headings(text).get(n)?.0;
+    Some(text.split_inclusive('\n').take(line).map(str::len).sum())
+}
+
 /// The first heading of level 1 is the title, and it does not fold.
 pub fn foldable(headings: &[(usize, u8, String)]) -> impl Iterator<Item = &(usize, u8, String)> {
     let title = headings.first().is_some_and(|h| h.1 == 1);
@@ -81,6 +87,13 @@ pub fn apply(text: &str, folded: &HashSet<String>, mark: impl Fn(&str, bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_heading_has_a_place() {
+        let text = "é\n# A\n```\n# no\n```\n## B\n";
+        assert_eq!(heading_at(text, 1).map(|at| &text[at..]), Some("## B\n"));
+        assert_eq!(heading_at(text, 2), None);
+    }
 
     #[test]
     fn a_folded_section_hides_its_parts_only() {

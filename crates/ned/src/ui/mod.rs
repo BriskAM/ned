@@ -137,14 +137,25 @@ pub fn popover(p: Palette) -> Div {
     div().flex().flex_col().bg(p.panel).border_1().border_color(p.border).rounded_lg().shadow(vec![shade(2., 3., 0.12), shade(3., 6., 0.08), shade(6., 12., 0.04)]).occlude()
 }
 
+thread_local! {
+    /// Whether a list or a panel is open. A hint would lie over it.
+    static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Gives a button its hint.
 pub fn hint(button: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
+    if QUIET.get() {
+        return button;
+    }
     let text = text.into();
     button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
 }
 
 /// A hint that also shows the keys for the same thing, as Zed's do.
 pub fn hint_key(button: Stateful<Div>, text: impl Into<SharedString>, action: impl Action) -> Stateful<Div> {
+    if QUIET.get() {
+        return button;
+    }
     let text = text.into();
     button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).action(&action, None).build(window, cx))
 }
@@ -189,6 +200,19 @@ pub fn menu_place(at: Point<Pixels>, rows: usize, window: Size<Pixels>) -> Point
     let x = if at.x + wide > window.width { at.x - wide } else { at.x };
     let y = if at.y + tall > window.height { at.y - tall } else { at.y };
     point(x.max(px(4.)), y.max(px(4.)))
+}
+
+/// A number with a comma between each three digits.
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// One choice in a menu, with a tick when it is on.
@@ -395,6 +419,14 @@ impl Ned {
                     cx.notify();
                 })),
         );
+        if let Some(id) = self.current() {
+            let path = &self.world.note(id).path;
+            // Text that is not saved counts too.
+            let words = self.docs.get(path).map_or_else(|| ned_core::md::words(&self.world.note(id).text), |d| ned_core::md::words(&d.text));
+            let (all, chapters) = self.manuscript_words();
+            let about = if chapters == 0 { "Words in this note".into() } else { format!("Manuscript: {} words in {chapters} {}", grouped(all), if chapters == 1 { "chapter" } else { "chapters" }) };
+            bar = bar.child(hint(div().id("words").flex_none().px_2().text_color(p.muted), about).child(format!("{} {}", grouped(words), if words == 1 { "word" } else { "words" })));
+        }
         for (i, (label, value, on)) in [("UI", self.ui_scale, self.ui_scale != 1.), ("Text", self.text_size / crate::settings::TEXT, self.text_size != crate::settings::TEXT)].into_iter().enumerate() {
             // Only a changed zoom is shown. A click sets it back.
             if on {
@@ -436,6 +468,7 @@ impl Render for Ned {
         crate::theme::set_body_size(self.text_size);
         self.load_views(window, cx);
         self.sync_terminal(cx);
+        QUIET.set(self.search_open || self.settings_open || self.view_menu.is_some() || self.new_menu || self.filter_menu || self.row_menu.is_some() || self.tab_menu.is_some());
 
         let zoom = self.ui_scale;
         let mut columns = h_resizable("columns");
