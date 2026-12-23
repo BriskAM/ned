@@ -1,0 +1,11 @@
+[package]
+name = "ned-core"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aho-corasick = "1.1"
+pulldown-cmark = { version = "0.13", default-features = false }
+anyhow = "1"

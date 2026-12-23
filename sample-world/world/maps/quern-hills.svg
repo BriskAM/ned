@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+  <rect width="800" height="500" fill="#eef0dc"/>
+  <path d="M620 50 L650 190 L625 330 L660 450" fill="none" stroke="#8a7f6a" stroke-width="7"/>
+  <g fill="none" stroke-width="3">
+    <path d="M200 180 L280 290 M520 230 L420 150" stroke="#9a7b4f" stroke-dasharray="8 5"/>
+    <path d="M280 290 L470 390 Q390 260 420 150" stroke="#9a7b4f"/>
+    <path d="M200 180 L420 150" stroke="#9a7b4f" stroke-dasharray="2 5"/>
+    <path d="M280 290 Q390 210 520 230" stroke="#5b8fb0" stroke-width="5"/>
+  </g>
+  <ellipse cx="540" cy="215" rx="24" ry="12" fill="#5b8fb0"/>
+  <g fill="#3a3a34">
+    <circle id="stonecap-mill" cx="200" cy="180" r="7"/>
+    <circle id="hollin-ford" cx="280" cy="290" r="7"/>
+    <circle id="pell" cx="470" cy="390" r="9"/>
+    <circle id="windle-gap" cx="420" cy="150" r="7"/>
+    <circle id="tarn-abbey" cx="520" cy="230" r="7"/>
+  </g>
+  <g font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#3a3a34">
+    <text x="120" y="165">Stonecap Mill</text>
+    <text x="185" y="315">Hollin Ford</text>
+    <text x="425" y="418">Pell</text>
+    <text x="385" y="135">Windle Gap</text>
+    <text x="480" y="260">Tarn Abbey</text>
+    <text x="668" y="260" font-style="italic">The Scar</text>
+  </g>
+</svg>
