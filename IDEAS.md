@@ -93,3 +93,4 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Graphs you can drag, zoom and point at, like Obsidian | done |
 | The map as a graph: true places, distances on the lines | done |
 | Guide lines in the tree, hints with shortcuts | done |
+| Graph physics like Obsidian: repulsion, springs, gravity by links | done |

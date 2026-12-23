@@ -151,6 +151,8 @@ pub struct Ned {
     pub web_bounds: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Bounds<Pixels>>>>,
     /// A map shows as a graph of its places.
     pub map_graph: bool,
+    /// The forces of each link graph.
+    pub sims: std::cell::RefCell<std::collections::HashMap<String, crate::ui::web::Sim>>,
     /// The commit that the graph shows the files of.
     pub picked_commit: Option<(String, Vec<String>)>,
     /// Why the last git button failed.
@@ -302,6 +304,7 @@ impl Ned {
             webs: Default::default(),
             web_bounds: Default::default(),
             map_graph: false,
+            sims: Default::default(),
             picked_commit: None,
             git_note: None,
             pushing: false,

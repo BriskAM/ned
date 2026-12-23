@@ -3,6 +3,7 @@
 
 pub mod assets;
 pub mod fold;
+pub mod force;
 pub mod front;
 pub mod git;
 pub mod lanes;
