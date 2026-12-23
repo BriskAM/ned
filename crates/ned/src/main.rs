@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch, Commands, OpenSettings, ReopenTab, CloseOtherTabs, CopyLink, Reveal, ClearHistory]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch, Commands, OpenSettings, ReopenTab, CloseOtherTabs, CopyLink, Reveal, ClearHistory, PickTimeline, PickChapter]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -64,6 +64,8 @@ fn main() {
             KeyBinding::new("cmd-shift-t", ReopenTab, None),
             KeyBinding::new("cmd-shift-c", CopyLink, None),
             KeyBinding::new("cmd-alt-r", Reveal, None),
+            KeyBinding::new("cmd-alt-l", PickTimeline, None),
+            KeyBinding::new("cmd-alt-a", PickChapter, None),
             KeyBinding::new("cmd-j", ToggleBottom, None),
             KeyBinding::new("cmd-r", ToggleRight, None),
             KeyBinding::new("cmd-b", ToggleLeft, None),

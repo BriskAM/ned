@@ -58,6 +58,7 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | ⇧⌘T | Reopen the closed tab |
 | ⇧⌘C | Copy a link to the note |
 | ⌥⌘R | Show the file in Finder |
+| ⌥⌘L, ⌥⌘A | Choose the timeline, the chapter to read up to |
 | ⌘E | Show or hide the Markdown source |
 | ⌘S | Save the file |
 | ⌥⌘S | Checkpoint: commit all changes |

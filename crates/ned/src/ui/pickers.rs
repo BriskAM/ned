@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ned_core::git;
+use ned_core::{View, git};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -17,6 +17,7 @@ pub enum Pick {
     Branch(String),
     NewBranch(String),
     Theme(String),
+    View(View),
 }
 
 pub struct Entry {
@@ -47,6 +48,8 @@ impl Ned {
             }
             self.refresh_git(cx);
             self.view_menu = Some(which);
+            self.selected = 0;
+            self.picker_scroll.scroll_to_item(0);
             self.picker.update(cx, |input, cx| {
                 input.set_value("", window, cx);
                 input.focus(window, cx);
@@ -85,7 +88,24 @@ impl Ned {
                     out.push(entry("Themes", name.clone(), String::new(), name == choice, Pick::Theme(name)));
                 }
             }
-            ViewMenu::Timeline | ViewMenu::AsOf => {}
+            ViewMenu::Timeline => {
+                let view = &self.world.view;
+                for alternate in std::iter::once(None).chain(self.world.alternates.iter().cloned().map(Some)) {
+                    let name = alternate.clone().unwrap_or_else(|| "Canon".into());
+                    let section = if alternate.is_some() { "Alternate timelines" } else { "Timelines" };
+                    let next = View { alternate, as_of: view.as_of.clone() };
+                    out.push(entry(section, name, String::new(), next == *view, Pick::View(next)));
+                }
+            }
+            ViewMenu::AsOf => {
+                let view = &self.world.view;
+                // The chapter list comes from the whole story, not from the view.
+                for chapter in std::iter::once(None).chain(self.chapter_titles.iter().cloned().map(Some)) {
+                    let name = chapter.clone().unwrap_or_else(|| "All chapters".into());
+                    let next = View { alternate: view.alternate.clone(), as_of: chapter };
+                    out.push(entry("Read up to", name, String::new(), next == *view, Pick::View(next)));
+                }
+            }
         }
         out.retain(|e| e.title.to_lowercase().contains(&wanted));
         if which == ViewMenu::Branch && !typed.is_empty() && !self.git.status.branches.contains(&typed) {
@@ -94,11 +114,11 @@ impl Ned {
         out
     }
 
-    /// Takes the first row, on Enter.
+    /// Takes the marked row, on Enter.
     pub fn accept_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(which) = self.view_menu else { return };
-        if let Some(first) = self.pick_entries(which, cx).into_iter().next() {
-            self.take(first.pick, window, cx);
+        if let Some(entry) = self.pick_entries(which, cx).into_iter().nth(self.selected) {
+            self.take(entry.pick, window, cx);
         }
     }
 
@@ -110,6 +130,7 @@ impl Ned {
                 self.settle(self.unsaved(), window, cx, move |this, _, cx| this.load_folder(&path, cx));
             }
             Pick::Folder(_) => {}
+            Pick::View(view) => self.set_view(view, cx),
             Pick::Branch(name) => self.switch_branch(name, false, cx),
             Pick::NewBranch(name) => self.switch_branch(name, true, cx),
         }
@@ -131,16 +152,23 @@ impl Ned {
 
     pub(super) fn picker_view(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let entries = self.pick_entries(which, cx);
-        let mut list = div().id("picker-list").flex().flex_col().py_1().max_h(rems(360./13.)).overflow_y_scroll();
+        let mut list = div().id("picker-list").flex().flex_col().py_1().max_h(rems(360./13.)).overflow_y_scroll().track_scroll(&self.picker_scroll);
         if entries.is_empty() {
             list = list.child(div().px_3().py_1().text_color(p.muted).child("No match"));
         }
         let mut section = "";
+        let count = entries.len();
+        // Where each row sits in the list, for scrolling to it.
+        let mut places = Vec::with_capacity(count);
+        let mut children = 0;
         for (i, entry) in entries.into_iter().enumerate() {
             if entry.section != section {
                 section = entry.section;
                 list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_sm().text_color(p.muted).child(section));
+                children += 1;
             }
+            places.push(children);
+            children += 1;
             let two = !entry.detail.is_empty();
             let pick = entry.pick.clone();
             list = list.child(
@@ -148,7 +176,7 @@ impl Ned {
                     .mx_1()
                     .rounded_sm()
                     .when(two, |d| d.h(rems(38./13.)))
-                    .when(i == 0 && !self.picker.read(cx).value().is_empty(), |d| d.bg(p.active))
+                    .when(i == self.selected, |d| d.bg(p.active))
                     .child(div().flex().flex_none().w(rems(14./13.)).when(entry.chosen, |d| d.child(icon(IconName::Check, p.accent))))
                     .child(div().flex().flex_col().flex_1().min_w_0().child(entry.title).when(two, |d| d.child(div().text_sm().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
                     .on_click(cx.listener(move |this, _, window, cx| this.take(pick.clone(), window, cx))),
@@ -160,11 +188,27 @@ impl Ned {
             .top(rems(34./13.))
             .w(rems(if which == ViewMenu::Theme { 260. } else { 360. } / 13.))
             .on_click(|_, _, cx| cx.stop_propagation())
+            .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "down" => this.selected = (this.selected + 1).min(count.saturating_sub(1)),
+                    "up" => this.selected = this.selected.saturating_sub(1),
+                    _ => return,
+                }
+                let at = if this.selected == 0 { 0 } else { places.get(this.selected).copied().unwrap_or(0) };
+                this.picker_scroll.scroll_to_item(at);
+                cx.stop_propagation();
+                cx.notify();
+            }))
             .child(div().px_2().py_1().border_b_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
             .child(list);
         card = match which {
             ViewMenu::Theme => card.right(rems(8./13.)),
-            _ => card.left(px(if which == ViewMenu::Project { 76. } else { 140. } * crate::theme::scale())),
+            _ => card.left(px(match which {
+                ViewMenu::Project => 76.,
+                ViewMenu::Timeline => 190.,
+                ViewMenu::AsOf => 270.,
+                _ => 140.,
+            } * crate::theme::scale())),
         };
         if which == ViewMenu::Project {
             card = card.child(div().flex().flex_col().py_1().border_t_1().border_color(p.border).child(row("open-folder", p).mx_1().rounded_sm().child(icon(IconName::FolderOpen, p.muted)).child("Open Folder…").on_click(cx.listener(|this, _, window, cx| {

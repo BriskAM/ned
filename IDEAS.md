@@ -97,3 +97,4 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Settings panel and command list | done |
 | Search that remembers, with related notes | done |
 | Tabs that come back, closed tabs that reopen, more shortcuts | done |
+| Search and arrow keys in every title bar menu | done |

@@ -24,7 +24,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use ned_core::{Kind, View};
+use ned_core::Kind;
 
 pub fn icon(name: IconName, color: Hsla) -> Icon {
     Icon::new(name).xsmall().text_color(color)
@@ -234,49 +234,11 @@ impl Ned {
                     .child(label)
                     .child(icon(IconName::ChevronDown, p.muted))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.view_menu = if this.view_menu == Some(menu) { None } else { Some(menu) };
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick(menu, window, cx))),
             );
         }
         row
     }
-
-    fn view_choices(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        if !matches!(which, ViewMenu::Timeline | ViewMenu::AsOf) {
-            return self.picker_view(which, p, cx);
-        }
-        let view = self.world.view.clone();
-        // The chapter list comes from the whole story, not from the view.
-        let choices: Vec<(String, View)> = match which {
-            ViewMenu::Theme | ViewMenu::Project | ViewMenu::Branch => Vec::new(),
-            ViewMenu::Timeline => std::iter::once(None)
-                .chain(self.world.alternates.iter().cloned().map(Some))
-                .map(|a| (a.clone().unwrap_or_else(|| "Canon".into()), View { alternate: a, as_of: view.as_of.clone() }))
-                .collect(),
-            ViewMenu::AsOf => std::iter::once(None)
-                .chain(self.chapter_titles.iter().cloned().map(Some))
-                .map(|c| (c.clone().unwrap_or_else(|| "All chapters".into()), View { alternate: view.alternate.clone(), as_of: c }))
-                .collect(),
-        };
-        let mut list = menu(p).top(rems(34./14.)).left(px((if which == ViewMenu::Timeline { 190. } else { 270. }) * crate::theme::scale())).w(rems(240./14.));
-        for (i, (label, next)) in choices.into_iter().enumerate() {
-            list = list.child(menu_row(("choice", i), next == view, p).child(label).on_click(cx.listener(move |this, _, _, cx| this.set_view(next.clone(), cx))));
-        }
-        div()
-            .id("view-shade")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.view_menu = None;
-                cx.notify();
-            }))
-            .child(list)
-            .into_any_element()
-    }
-
 
     /// The right click menu of a file in the tree.
     fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -422,7 +384,7 @@ impl Render for Ned {
             .child(self.title_bar(p, cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(p, cx))
-            .when_some(self.view_menu, |d, which| d.child(self.view_choices(which, p, cx)))
+            .when_some(self.view_menu, |d, which| d.child(self.picker_view(which, p, cx)))
             .children(self.popup_views(p, cx))
             .children(self.row_menu.clone().map(|(path, at)| self.row_choices(path, at, p, cx)))
             .when(self.settings_open, |d| d.child(self.settings_panel(p, cx)));

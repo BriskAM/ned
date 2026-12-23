@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -154,6 +154,7 @@ pub struct Ned {
     pub search: Entity<InputState>,
     pub selected: usize,
     pub search_scroll: ScrollHandle,
+    pub picker_scroll: ScrollHandle,
     pub options: crate::settings::Options,
     pub history: History,
     pub settings_open: bool,
@@ -259,7 +260,11 @@ impl Ned {
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let subscriptions = vec![
             cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => {
+                    this.selected = 0;
+                    this.picker_scroll.scroll_to_item(0);
+                    cx.notify();
+                }
                 InputEvent::PressEnter { .. } => this.accept_picker(window, cx),
                 _ => {}
             }),
@@ -319,6 +324,7 @@ impl Ned {
             search,
             selected: 0,
             search_scroll: Default::default(),
+            picker_scroll: Default::default(),
             options: crate::settings::options(),
             history: Default::default(),
             settings_open: false,
@@ -1411,6 +1417,8 @@ impl Ned {
             this.sync_terminal(cx);
             cx.notify();
         }))
+        .on_action(cx.listener(|this, _: &PickTimeline, window, cx| this.pick(ViewMenu::Timeline, window, cx)))
+        .on_action(cx.listener(|this, _: &PickChapter, window, cx| this.pick(ViewMenu::AsOf, window, cx)))
         .on_action(cx.listener(|this, _: &ReopenTab, _, cx| this.reopen_tab(cx)))
         .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_others(window, cx)))
         .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link(cx)))

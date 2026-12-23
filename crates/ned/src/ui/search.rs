@@ -54,6 +54,8 @@ pub const COMMANDS: &[Command] = commands![
     ("Open recent project or worktree", PickProject),
     ("Open folder", OpenFolder),
     ("Choose theme", PickTheme),
+    ("Choose timeline", PickTimeline),
+    ("Read up to a chapter", PickChapter),
     ("Zoom text in", ZoomIn),
     ("Zoom text out", ZoomOut),
     ("Actual text size", ZoomReset),
