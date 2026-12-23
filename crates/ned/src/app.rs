@@ -17,6 +17,7 @@ use std::time::Duration;
 #[derive(Clone, PartialEq)]
 pub enum Tab {
     Note(PathBuf),
+    Asset(PathBuf),
     /// The word changes of one file since a commit.
     Diff { path: PathBuf, rev: String, text: String },
 }
@@ -63,6 +64,7 @@ pub enum BottomTab {
     Timeline,
     Scenes,
     Travel,
+    Assets,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -142,6 +144,14 @@ pub struct Ned {
     pub noting: Option<PathBuf>,
     /// The timeline shows only the open note.
     pub timeline_here: bool,
+    pub assets_here: bool,
+    /// The kind of file that the asset grid shows. `None` is all.
+    pub media: Option<ned_core::Media>,
+    /// Small pictures of files. `None` while one is made, or when it failed.
+    pub thumbs: std::cell::RefCell<std::collections::HashMap<(PathBuf, Option<u32>), Option<PathBuf>>>,
+    /// Width divided by height of each opened picture.
+    pub ratios: std::cell::RefCell<std::collections::HashMap<PathBuf, f32>>,
+    pub playing: Option<crate::media::Playing>,
     _watcher: Option<notify::RecommendedWatcher>,
     _reload: Task<()>,
     git_task: Option<Task<()>>,
@@ -237,6 +247,11 @@ impl Ned {
             note_input,
             noting: None,
             timeline_here: false,
+            assets_here: false,
+            media: None,
+            thumbs: Default::default(),
+            ratios: Default::default(),
+            playing: None,
         };
         this.watch(cx);
         let first = this
@@ -265,6 +280,8 @@ impl Ned {
     pub fn current(&self) -> Option<Id> {
         match self.pane().tab()? {
             Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path),
+            // A file stands for its note, so the panels follow it.
+            Tab::Asset(path) => self.world.assets.iter().find(|a| a.path == *path)?.note,
         }
     }
 
@@ -295,9 +312,9 @@ impl Ned {
                 // Tabs for notes that this view does not have are closed.
                 let world = &self.world;
                 for pane in &mut self.panes {
-                    let here = |tab: &Tab| {
-                        let (Tab::Note(path) | Tab::Diff { path, .. }) = tab;
-                        world.find_path(path).is_some()
+                    let here = |tab: &Tab| match tab {
+                        Tab::Note(path) | Tab::Diff { path, .. } => world.find_path(path).is_some(),
+                        Tab::Asset(path) => world.assets.iter().any(|a| a.path == *path),
                     };
                     let active = pane.tab().cloned();
                     pane.tabs.retain(|t| here(t));
@@ -474,7 +491,7 @@ impl Ned {
         let (tx, rx) = std::sync::mpsc::channel();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             if let Ok(event) = event {
-                let note = |p: &PathBuf| p.extension().is_some_and(|e| e == "md" || e == "svg");
+                let note = |p: &PathBuf| p.extension().is_some_and(|e| e == "md") || ned_core::Media::of(p).is_some();
                 if !event.kind.is_access() && event.paths.iter().any(note) {
                     let _ = tx.send(());
                 }
@@ -661,6 +678,17 @@ impl Ned {
                 }
                 return;
             }
+        }
+        if let Some(Tab::Asset(path)) = self.popups.last().map(|p| &p.tab).or_else(|| self.pane().tab()).cloned().as_ref() {
+            let slot = if self.popups.is_empty() { self.focused } else { 100 + self.popups.len() - 1 };
+            if factor == 0. {
+                self.maps.remove(path);
+                cx.notify();
+            } else {
+                let ratio = self.ratio(path);
+                self.zoom_map(path, slot, ratio, factor, None, cx);
+            }
+            return;
         }
         self.text_size = if factor == 0. { 15. } else if factor > 1. { (self.text_size + 1.).min(26.) } else { (self.text_size - 1.).max(11.) };
         cx.notify();

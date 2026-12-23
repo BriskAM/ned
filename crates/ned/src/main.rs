@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod media;
 mod scaffold;
 #[cfg(feature = "shot")]
 mod shot;

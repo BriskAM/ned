@@ -18,7 +18,10 @@ pub struct Popup {
 
 impl Ned {
     pub fn open_popup(&mut self, id: ned_core::Id, cx: &mut Context<Self>) {
-        let tab = Tab::Note(self.world.note(id).path.clone());
+        self.open_popup_tab(Tab::Note(self.world.note(id).path.clone()), cx);
+    }
+
+    pub fn open_popup_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if let Some(i) = self.popups.iter().position(|p| p.tab == tab) {
             let popup = self.popups.remove(i);
             self.popups.push(popup);
@@ -55,9 +58,22 @@ impl Ned {
         let height = HEIGHT.min(f32::from(self.viewport.height) - 120.);
         let mut out = Vec::new();
         for (i, popup) in self.popups.iter().enumerate() {
-            let Tab::Note(path) = &popup.tab else { continue };
-            let Some(id) = self.world.find_path(path) else { continue };
-            let note = self.world.note(id);
+            let (title, glyph, colour) = match &popup.tab {
+                Tab::Note(path) => {
+                    let Some(id) = self.world.find_path(path) else { continue };
+                    let note = self.world.note(id);
+                    (note.title.clone(), kind_icon(note.kind), p.kind(note.kind))
+                }
+                Tab::Asset(path) => {
+                    let glyph = match ned_core::Media::of(path) {
+                        Some(ned_core::Media::Audio) => IconName::AudioLines,
+                        Some(ned_core::Media::Video) => IconName::Film,
+                        _ => IconName::Image,
+                    };
+                    (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), glyph, p.muted)
+                }
+                Tab::Diff { .. } => continue,
+            };
             let head = div()
                 .id(("popup-head", i))
                 .flex()
@@ -79,11 +95,17 @@ impl Ned {
                     this.popup_drag = Some(grab);
                     cx.notify();
                 }))
-                .child(icon(kind_icon(note.kind), p.kind(note.kind)))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(note.title.clone()))
+                .child(icon(glyph, colour))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(title))
                 .child(icon_button(("popup-tab", i), IconName::Maximize2, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.popup_to_tab(i, cx))))
                 .child(icon_button(("popup-close", i), IconName::X, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.close_popup(i, cx))));
-            let body = self.note_body(100 + i, id, p, cx);
+            let body = match &popup.tab {
+                Tab::Asset(path) => self.asset_view(100 + i, path, p, cx),
+                Tab::Note(path) | Tab::Diff { path, .. } => match self.world.find_path(path) {
+                    Some(id) => self.note_body(100 + i, id, p, cx),
+                    None => continue,
+                },
+            };
             out.push(
                 div()
                     .absolute()

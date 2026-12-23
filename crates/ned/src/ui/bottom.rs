@@ -25,7 +25,7 @@ fn moment(id: impl Into<ElementId>, when: String, what: String, who: String, sce
                 .child(div().absolute().top_0().bottom_0().left(px(4.)).w(px(1.)).bg(p.border))
                 .child(div().relative().child(dot)),
         )
-        .child(div().flex_none().child(what))
+        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(what))
         .child(div().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(p.muted).child(who))
 }
 
@@ -41,7 +41,7 @@ pub(super) fn hours(value: f64) -> String {
 impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs = div().flex().flex_none().items_center().gap_0p5().h(px(30.)).px_1p5().bg(p.panel).border_b_1().border_color(p.border).text_xs();
-        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel")] {
+        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
             tabs = tabs.child(chip(label, self.bottom == tab, p).child(label).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
         let body = match self.bottom {
@@ -52,6 +52,7 @@ impl Ned {
             BottomTab::Timeline => self.timeline(p, cx).into_any_element(),
             BottomTab::Travel => self.travel(p, cx).into_any_element(),
             BottomTab::Scenes => self.scene_panel(p, cx).into_any_element(),
+            BottomTab::Assets => self.asset_panel(p, cx).into_any_element(),
         };
         div().size_full().flex().flex_col().bg(p.editor).border_t_1().border_color(p.border).child(tabs).child(div().flex_1().min_h_0().child(body))
     }
@@ -122,7 +123,11 @@ impl Ned {
     /// The place that travel starts from: the chosen one, or the open note.
     pub(super) fn origin(&self) -> Option<Id> {
         let chosen = self.travel_from.as_ref().and_then(|p| self.world.find_path(p));
-        let open = self.current().filter(|id| self.world.note(*id).kind == Kind::Place);
+        let routes = &self.world.routes;
+        let open = self.current().filter(|&id| {
+            let id = travel::routed_place(&self.world, routes, id);
+            routes.iter().any(|r| r.from == id || r.to == id)
+        });
         chosen.or(open).or_else(|| self.world.routes.first().map(|r| r.from))
     }
 

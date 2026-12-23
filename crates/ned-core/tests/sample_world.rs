@@ -262,7 +262,7 @@ fn side_notes_a_time_grid_history_and_labelled_maps() {
     write(&root, "codex/reference/Calendar.md", "# Calendar\n\n| Month | Everyday name | Season |\n|---|---|---|\n| First | Thaw | Spring |\n| Second | Reap | Autumn |\n");
     write(&root, "codex/characters/Ada.md", "# Ada\n\n| | |\n|---|---|\n| **Age** | 30; born Second Month 100 AS |\n\n| When | What happened |\n|---|---|\n| **Age 14** | Left home. |\n| **Childhood** | Undated. |\n| Reap 3 114 AS | Came to [[Pell]]. |\n");
     write(&root, "codex/places/Pell.md", "# Pell\n\n![map](map.svg)\n");
-    write(&root, "codex/places/map.svg", "<svg width=\"100\" height=\"100\"><text x=\"50\" y=\"20\">Pell</text></svg>");
+    write(&root, "codex/places/map.svg", "<svg width=\"100\" height=\"100\"><text x=\"50\" y=\"20\">Ford</text></svg>");
     write(&root, "codex/places/Times.md", "# Times\n\n| From \\ To | Pell | Upper Yard | Ford |\n|---|---|---|---|\n| **Pell** | — | 30 | 90 |\n| **Upper Yard** | 30 | — | 20 |\n| **Ford** | 90 | 20 | — |\n");
     write(&root, "non-canon/Ada — Non-Canon.md", "# Ada\n\nMay marry. See [[Pell]].\n");
     write(&root, "codex/Links.md", "[[Ada — Non-Canon]] [[Upper Yard]]\n");
@@ -287,7 +287,7 @@ fn side_notes_a_time_grid_history_and_labelled_maps() {
     assert_eq!(cal.parse("Second Month 114 AS").unwrap().month, Some(1));
     assert_eq!(cal.parse("Thaw 1–3").unwrap().day, Some(1));
     assert!(cal.parse("Second year").is_none());
-    assert_eq!(world.map(pell).unwrap().pins, vec![(pell, 0.5, 0.2)]);
+    assert_eq!(world.map(pell).unwrap().pins, vec![(ford, 0.5, 0.2)]);
 
     world.add_note(ada, "Check the date.").unwrap();
     let again = ned_core::World::open(&root).unwrap();
@@ -296,4 +296,18 @@ fn side_notes_a_time_grid_history_and_labelled_maps() {
     let renamed = ned_core::World::open(&root).unwrap();
     assert_eq!(renamed.note(renamed.find("Ade").unwrap()).companions.len(), 2);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn files_belong_to_the_note_that_their_folder_names() {
+    let world = ned_core::World::open(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-world")).unwrap();
+    let owner = |file: &str| {
+        let asset = world.assets.iter().find(|a| a.path.ends_with(file)).unwrap_or_else(|| panic!("no {file}"));
+        (asset.media, asset.note.map(|id| world.note(id).title.as_str()))
+    };
+    assert_eq!(owner("portrait.png"), (ned_core::Media::Image, Some("Ilsabet Dray")));
+    assert_eq!(owner("abbey-bell.mp3"), (ned_core::Media::Audio, Some("Tarn Abbey")));
+    assert_eq!(owner("wheel.mp4"), (ned_core::Media::Video, Some("Stonecap Mill")));
+    // A map belongs to the note that shows it.
+    assert_eq!(owner("quern-hills.svg"), (ned_core::Media::Image, Some("Map of the Quern Hills")));
 }

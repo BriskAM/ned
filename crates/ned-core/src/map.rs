@@ -70,14 +70,25 @@ impl World {
                 pins.push((to, (x - x0) / width, (y - y0) / height));
             }
         }
-        // Drawn maps often have only text labels.
+        // Drawn maps often have only text labels. Many labels in one column are
+        // a legend, not places on the ground.
+        let mut columns: std::collections::HashMap<&str, usize> = Default::default();
+        for part in svg.split("<text").skip(1) {
+            if let Some(x) = part.split_once('>').and_then(|(tag, _)| tag.split_once(" x=")).and_then(|(_, rest)| rest.get(1..)?.split(['"', '\'']).next()) {
+                *columns.entry(x).or_default() += 1;
+            }
+        }
         for part in svg.split("<text").skip(1) {
             let Some((tag, rest)) = part.split_once('>') else { continue };
             let label = rest.split('<').next().unwrap_or("").trim().replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&");
+            if tag.split_once(" x=").and_then(|(_, rest)| rest.get(1..)?.split(['"', '\'']).next()).is_some_and(|x| columns.get(x).is_some_and(|&n| n >= 5)) {
+                continue;
+            }
             let tag = format!("text{tag}");
             let (Some(x), Some(y)) = (number(&tag, "x"), number(&tag, "y")) else { continue };
             let found = self.find(&label).or_else(|| self.find(&format!("The {label}")));
-            let Some(to) = found.filter(|&to| self.note(to).kind == crate::Kind::Place) else { continue };
+            // The title of a map is not a pin on it.
+            let Some(to) = found.filter(|&to| to != id && self.note(to).kind == crate::Kind::Place) else { continue };
             if !pins.iter().any(|p| p.0 == to) {
                 pins.push((to, (x - x0) / width, (y - y0) / height));
             }

@@ -42,6 +42,8 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Travel grid of minutes, history tables, month names | done |
 | Arc-like popups and swipes | dropped: keep it like Zed |
 | Station tables as routes between stops | open |
+| Viewers for pictures, sound and video; asset folders tied to notes | done; video plays in Quick Look |
+| Video that plays inside the window | open |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 

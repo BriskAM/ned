@@ -82,6 +82,7 @@ impl Ned {
 
     fn note_row(&self, key: (&'static str, usize), id: Id, detail: String, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let note = self.world.note(id);
+        let detail = detail.replace('*', "");
         row(key, p)
             .child(icon(kind_icon(note.kind), p.kind(note.kind)))
             .child(note.title.clone())

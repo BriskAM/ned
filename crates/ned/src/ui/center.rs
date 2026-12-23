@@ -97,11 +97,12 @@ impl Ned {
         let mut tabs = div().id(("tabs", index)).flex().flex_none().h(px(32.)).overflow_x_scroll().bg(p.panel).border_b_1().border_color(p.border);
         for (i, tab) in pane.tabs.iter().enumerate() {
             let (path, changed) = match tab {
-                Tab::Note(path) => (path, false),
+                Tab::Note(path) | Tab::Asset(path) => (path, false),
                 Tab::Diff { path, .. } => (path, true),
             };
             let note = self.world.find_path(path).map(|id| self.world.note(id));
-            let title = note.map_or_else(|| "(gone)".to_string(), |n| n.title.clone());
+            let file = matches!(tab, Tab::Asset(_)).then(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            let title = file.or_else(|| note.map(|n| n.title.clone())).unwrap_or_else(|| "(gone)".to_string());
             let kind = note.map_or(ned_core::Kind::Note, |n| n.kind);
             let on = i == pane.active;
             tabs = tabs.child(
@@ -118,7 +119,7 @@ impl Ned {
                     .text_color(if on { p.text } else { p.muted })
                     .when(on, |d| d.bg(p.editor))
                     .when(on && focused, |d| d.border_t_1().border_color(p.accent))
-                    .child(icon(if changed { IconName::GitCompare } else { kind_icon(kind) }, p.kind(kind)))
+                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else { kind_icon(kind) }, p.kind(kind)))
                     .child(title)
                     .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -134,7 +135,7 @@ impl Ned {
         }
 
         let crumb = pane.tab().map(|tab| {
-            let (Tab::Note(path) | Tab::Diff { path, .. }) = tab;
+            let (Tab::Note(path) | Tab::Asset(path) | Tab::Diff { path, .. }) = tab;
             let relative: PathBuf = path.strip_prefix(&self.world.root).unwrap_or(path).into();
             let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("  ›  ");
             if self.world.find_path(path).is_some_and(|id| self.world.note(id).generated) {
@@ -160,6 +161,7 @@ impl Ned {
                 Some(id) => self.note_body(index, id, p, cx),
                 None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
             },
+            Some(Tab::Asset(path)) => self.asset_view(index, path, p, cx),
         };
 
         div()
@@ -407,6 +409,7 @@ impl Ned {
             .max_w(px(780.))
             .flex()
             .flex_col()
+            .children(self.asset_strip(pane, id, p, cx))
             .children(self.people_line(pane, id, p, cx))
             .children(self.change_line(id, p))
             .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.7)).child(view));

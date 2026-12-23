@@ -29,6 +29,18 @@ impl Default for MapView {
 /// The picture is drawn this wide, so that it stays sharp when zoomed.
 const DRAWN: f32 = 2400.;
 
+/// The width that the root of an SVG file gives.
+fn svg_width(path: &Path) -> Option<f32> {
+    use std::io::Read as _;
+    let mut head = Vec::new();
+    std::fs::File::open(path).ok()?.take(2048).read_to_end(&mut head).ok()?;
+    let head = String::from_utf8_lossy(&head);
+    let tag = head[head.find("<svg")?..].split('>').next()?;
+    let value = tag.split_once(" width=")?.1;
+    let quote = value.chars().next()?;
+    value[1..].split(quote).next()?.trim_end_matches("px").parse().ok()
+}
+
 /// The SVG with a fixed large size on its root.
 fn enlarged(svg: &str, ratio: f32) -> Option<String> {
     let start = svg.find("<svg")?;
@@ -52,7 +64,19 @@ fn enlarged(svg: &str, ratio: f32) -> Option<String> {
 }
 
 impl Ned {
-    fn map_image(&self, path: &Path, ratio: f32) -> ImageSource {
+    fn map_image(&self, path: &Path, ratio: f32, cx: &mut Context<Self>) -> Option<ImageSource> {
+        if crate::media::is_heavy(path) {
+            return self.drawable(path, cx).map(ImageSource::from);
+        }
+        Some(self.light_map(path, ratio))
+    }
+
+    fn light_map(&self, path: &Path, ratio: f32) -> ImageSource {
+        // A large drawing is sharp as it is, and its own loading copes with
+        // pictures inside it.
+        if svg_width(path).is_some_and(|w| w >= DRAWN / 2.) {
+            return path.to_path_buf().into();
+        }
         let mut cache = self.map_images.borrow_mut();
         let found = cache.get(path).cloned().or_else(|| {
             let svg = enlarged(&std::fs::read_to_string(path).ok()?, ratio)?;
@@ -88,6 +112,106 @@ impl Ned {
         cx.notify();
     }
 
+    /// Width divided by height of a picture file, read once.
+    pub fn ratio(&self, path: &Path) -> f32 {
+        *self.ratios.borrow_mut().entry(path.to_path_buf()).or_insert_with(|| {
+            let out = std::process::Command::new("/usr/bin/sips").args(["-g", "pixelWidth", "-g", "pixelHeight"]).arg(path).output();
+            let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+            let read = |key: &str| text.lines().find_map(|l| l.trim().strip_prefix(key)?.trim().parse::<f32>().ok());
+            match (read("pixelWidth:"), read("pixelHeight:")) {
+                (Some(w), Some(h)) if h > 0. => w / h,
+                _ => 1.5,
+            }
+        })
+    }
+
+    pub(super) fn zoom_bar(&self, mut bar: Div, key: &Path, pane: usize, ratio: f32, p: Palette, cx: &mut Context<Self>) -> Div {
+        for (label, factor) in [("−", 1. / 1.4), ("+", 1.4), ("Fit", 0.)] {
+            let key = key.to_path_buf();
+            bar = bar.child(chip((label, pane), false, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                if factor == 0. {
+                    this.maps.remove(&key);
+                    cx.notify();
+                } else {
+                    this.zoom_map(&key, pane, ratio, factor, None, cx);
+                }
+            })));
+        }
+        bar
+    }
+
+    /// A box in which a picture is zoomed and moved.
+    pub(super) fn zoom_area(&self, pane: usize, key: &Path, ratio: f32, picture: Div, cx: &mut Context<Self>) -> Stateful<Div> {
+        let key = key.to_path_buf();
+        let view = self.maps.get(&key).copied().unwrap_or_default();
+        let (bounds, fit) = self.map_box(pane, ratio);
+        let width = fit * view.zoom;
+        let left = (f32::from(bounds.size.width) - width) / 2. + view.pan.0;
+        let top = (f32::from(bounds.size.height) - width / ratio) / 2. + view.pan.1;
+        let picture = picture.absolute().left(px(left)).top(px(top)).w(px(width)).h(px(width / ratio));
+        let store = self.map_bounds.clone();
+        let entity = cx.entity_id();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                // Draw once more when the box is first known or has changed.
+                if store.borrow_mut().insert(pane, bounds) != Some(bounds) {
+                    cx.notify(entity);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
+        let (pinch_key, wheel_key, move_key) = (key.clone(), key.clone(), key);
+        let area = div()
+            .id(("map-box", pane))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+                this.zoom_map(&pinch_key, pane, ratio, 1. + event.delta, Some(event.position), cx);
+                cx.stop_propagation();
+            }))
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(20.));
+                if event.modifiers.platform {
+                    this.zoom_map(&wheel_key, pane, ratio, (f32::from(delta.y) / 200.).exp(), Some(event.position), cx);
+                } else {
+                    let view = this.maps.entry(wheel_key.clone()).or_default();
+                    view.pan = (view.pan.0 + f32::from(delta.x), view.pan.1 + f32::from(delta.y));
+                    cx.notify();
+                }
+                // The map takes the scroll, so nothing behind it moves.
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.map_drag = Some(event.position);
+                this.map_moved = false;
+            }))
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                let Some(last) = this.map_drag else { return };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.map_drag = None;
+                    return;
+                }
+                let step = event.position - last;
+                if !this.map_moved && f32::from(step.x).abs() + f32::from(step.y).abs() < 4. {
+                    return;
+                }
+                this.map_moved = true;
+                this.map_drag = Some(event.position);
+                let view = this.maps.entry(move_key.clone()).or_default();
+                view.pan = (view.pan.0 + f32::from(step.x), view.pan.1 + f32::from(step.y));
+                cx.notify();
+            }))
+            .child(measure)
+            .child(picture);
+        area
+    }
+
     pub(super) fn map_view(&self, pane: usize, note: Id, map: Map, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let world = &self.world;
         let key = world.note(note).path.clone();
@@ -106,11 +230,9 @@ impl Ned {
             .collect();
         let line = p.accent;
         let ratio = map.ratio;
-        let (bounds, fit) = self.map_box(pane, ratio);
-        let width = fit * view.zoom;
-        let left = (f32::from(bounds.size.width) - width) / 2. + view.pan.0;
-        let top = (f32::from(bounds.size.height) - width / ratio) / 2. + view.pan.1;
-        let mut picture = div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(width / ratio)).child(img(self.map_image(&map.image, ratio)).size_full()).child(
+        let drawn = self.map_image(&map.image, ratio, cx).map(|source| img(source).size_full());
+        let waiting = drawn.is_none().then(|| div().size_full().flex().items_center().justify_center().text_color(p.muted).child("Drawing the map…"));
+        let mut picture = div().children(drawn).children(waiting).child(
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -204,79 +326,8 @@ impl Ned {
             (Some(from), None) => bar.text_color(p.muted).child(format!("Times from {}. Click a place to see the way.", name(from))).child(div().flex_1()),
             _ => bar.text_color(p.muted).child("⌘ click a place to open it.").child(div().flex_1()),
         };
-        for (label, factor) in [("−", 1. / 1.4), ("+", 1.4), ("Fit", 0.)] {
-            let key = key.clone();
-            bar = bar.child(chip((label, pane), false, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
-                if factor == 0. {
-                    this.maps.remove(&key);
-                    cx.notify();
-                } else {
-                    this.zoom_map(&key, pane, ratio, factor, None, cx);
-                }
-            })));
-        }
-
-        let store = self.map_bounds.clone();
-        let entity = cx.entity_id();
-        let measure = canvas(
-            move |bounds, _, cx| {
-                // Draw once more when the box is first known or has changed.
-                if store.borrow_mut().insert(pane, bounds) != Some(bounds) {
-                    cx.notify(entity);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .inset_0()
-        .size_full();
-        let (pinch_key, wheel_key, move_key) = (key.clone(), key.clone(), key.clone());
-        let area = div()
-            .id(("map-box", pane))
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .overflow_hidden()
-            .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
-                this.zoom_map(&pinch_key, pane, ratio, 1. + event.delta, Some(event.position), cx);
-                cx.stop_propagation();
-            }))
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
-                let delta = event.delta.pixel_delta(px(20.));
-                if event.modifiers.platform {
-                    this.zoom_map(&wheel_key, pane, ratio, (f32::from(delta.y) / 200.).exp(), Some(event.position), cx);
-                } else {
-                    let view = this.maps.entry(wheel_key.clone()).or_default();
-                    view.pan = (view.pan.0 + f32::from(delta.x), view.pan.1 + f32::from(delta.y));
-                    cx.notify();
-                }
-                // The map takes the scroll, so nothing behind it moves.
-                cx.stop_propagation();
-            }))
-            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                this.map_drag = Some(event.position);
-                this.map_moved = false;
-            }))
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                let Some(last) = this.map_drag else { return };
-                if event.pressed_button != Some(MouseButton::Left) {
-                    this.map_drag = None;
-                    return;
-                }
-                let step = event.position - last;
-                if !this.map_moved && f32::from(step.x).abs() + f32::from(step.y).abs() < 4. {
-                    return;
-                }
-                this.map_moved = true;
-                this.map_drag = Some(event.position);
-                let view = this.maps.entry(move_key.clone()).or_default();
-                view.pan = (view.pan.0 + f32::from(step.x), view.pan.1 + f32::from(step.y));
-                cx.notify();
-            }))
-            .child(measure)
-            .child(picture);
-
+        let bar = self.zoom_bar(bar, &key, pane, ratio, p, cx);
+        let area = self.zoom_area(pane, &key, ratio, picture, cx);
         div().id(("map", pane)).size_full().flex().flex_col().child(bar).child(area)
     }
 }

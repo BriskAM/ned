@@ -1,5 +1,6 @@
 //! The window: title bar, three columns, bottom panel, status bar and search.
 
+mod assets;
 mod bottom;
 pub mod center;
 pub mod graph;
@@ -226,7 +227,7 @@ impl Ned {
                     cx.notify();
                 })),
         );
-        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route)] {
+        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
             let on = self.show_bottom && self.bottom == tab;
             bar = bar.child(chip(("bottom", tab as usize), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, window, cx| {
                 if this.show_bottom && this.bottom == tab {

@@ -21,7 +21,7 @@ const FILES: [(&str, &str); 12] = [
     ("rules/Writing.md", include_str!("../template/Writing.md")),
 ];
 
-const FOLDERS: [&str; 7] = ["world/characters", "world/places", "world/objects", "world/lore", "world/plans", "world/maps", "manuscript"];
+const FOLDERS: [&str; 11] = ["assets/references", "assets/maps", "assets/audio", "assets/video", "world/characters", "world/places", "world/objects", "world/lore", "world/plans", "world/maps", "manuscript"];
 
 fn write_new(path: &Path, text: &str) -> Result<bool, String> {
     let fail = |e: std::io::Error| format!("{}: {e}", path.display());

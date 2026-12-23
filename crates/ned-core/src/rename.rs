@@ -90,11 +90,25 @@ impl World {
                 writes.push((svg, new));
             }
         }
-        let moves = old
+        let mut moves: Vec<(PathBuf, PathBuf)> = old
             .companions
             .iter()
             .map(|c| (c.path.clone(), c.path.with_file_name(format!("{name} — {}.md", c.label))))
             .collect();
+        let mut folders: Vec<PathBuf> = self
+            .assets
+            .iter()
+            .filter(|a| a.note == Some(id))
+            .flat_map(|a| a.path.ancestors().skip(1))
+            .filter(|f| f.starts_with(&self.root) && f.file_name().is_some_and(|n| n.eq_ignore_ascii_case(old.title.as_str())))
+            .map(PathBuf::from)
+            .collect();
+        folders.sort();
+        folders.dedup();
+        moves.extend(folders.into_iter().map(|f| {
+            let to = f.with_file_name(name);
+            (f, to)
+        }));
         Ok(Rename { from: old.path.clone(), to, writes, plain, moves })
     }
 }

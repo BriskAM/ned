@@ -18,6 +18,13 @@ Plain Markdown files. Read and search them with your own tools. After a change, 
 
 Do not add indexes or copies of facts. One fact has one home; link to it.
 
+## Assets
+
+Pictures, sound and video. A file belongs to a note when it is in a folder with the name of the
+note, such as `assets/references/Name/` or `assets/audio/Name/`, when its name starts with the
+note name, or when the note links to it. Renaming a note renames its folders. Keep large files
+out of git.
+
 ## A note
 
 - Facts go at the top as `- Key: value`, or as rows `| **Key** | value |` in a two-column table.

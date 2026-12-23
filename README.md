@@ -11,6 +11,7 @@ This is an early prototype.
 - ⌘K search: `c ` characters, `l ` places, `e ` events, `o ` objects, `p ` plans, `#tag`.
 - Links open in popups that stack. Keep one as a tab with ⌘O.
 - Side notes on any file, kept apart from canon.
+- Viewers for pictures, sound and video. A folder such as `assets/references/<note name>/` ties files to a note.
 - A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins and zoom.
 - Checks for broken links, one-way relations, date conflicts and impossible journeys.
 - A structure page for agents, and a few scripts for the jobs that must be computed.

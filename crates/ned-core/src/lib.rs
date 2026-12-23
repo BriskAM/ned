@@ -1,6 +1,7 @@
 //! The model behind ned. No GUI code lives here, so the app and the `ned`
 //! command give the same answers.
 
+pub mod assets;
 pub mod git;
 pub mod md;
 pub mod names;
@@ -96,6 +97,8 @@ pub struct Edge {
     pub label: String,
 }
 
+pub use assets::{Asset, Media};
+
 /// A file of side notes, such as `Name — Non-Canon.md`. It is shown with its
 /// note and is never part of canon.
 #[derive(Debug, Clone)]
@@ -107,6 +110,8 @@ pub struct Companion {
 }
 
 pub struct World {
+    /// Pictures, sound and video, each with its note if one is known.
+    pub assets: Vec<Asset>,
     /// The folder that was opened.
     pub root: PathBuf,
     pub notes: Vec<Note>,
@@ -193,6 +198,7 @@ impl World {
             }
         }
         let mut world = World {
+            assets: Vec::new(),
             root,
             notes,
             by_name,
@@ -222,6 +228,9 @@ impl World {
         world.changes = view::changes(&world);
         world.tag_colours = group::tag_table(&world);
         world.mentions = names::find_all(&world);
+        if world.view.as_of.is_none() {
+            world.assets = assets::find(&world);
+        }
         world.named = vec![Vec::new(); world.notes.len()];
         for chapter in 0..world.notes.len() {
             if world.notes[chapter].kind != Kind::Chapter {
@@ -371,6 +380,19 @@ impl World {
                 spans.push((at..at + line.len(), String::new()));
             }
             at += line.len();
+        }
+        for (range, replacement) in &mut spans {
+            let line = note.text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            if note.text[line..range.start].matches('`').count() % 2 == 0 {
+                continue;
+            }
+            // Inside code a link cannot work. Take the ticks away when the
+            // link is all they hold, and else leave the plain words.
+            if note.text[..range.start].ends_with('`') && note.text[range.end..].starts_with('`') {
+                *range = range.start - 1..range.end + 1;
+            } else if let Some(words) = replacement.strip_prefix('[').and_then(|r| r.split("](").next()) {
+                *replacement = words.to_string();
+            }
         }
         spans.sort_by_key(|s| s.0.start);
         let mut out = String::with_capacity(note.text.len() * 2);
