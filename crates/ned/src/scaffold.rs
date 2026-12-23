@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const FORMATS: &str = include_str!("../template/AGENTS.md");
 
-const FILES: [(&str, &str); 9] = [
+const FILES: [(&str, &str); 12] = [
     ("AGENTS.md", FORMATS),
     ("world/reference/Calendar.md", include_str!("../template/Calendar.md")),
     ("world/reference/Routes.md", include_str!("../template/Routes.md")),
@@ -15,7 +15,10 @@ const FILES: [(&str, &str); 9] = [
     ("world/reference/Tags.md", include_str!("../template/Tags.md")),
     ("scripts/README.md", include_str!("../template/scripts/README.md")),
     ("scripts/check.sh", include_str!("../template/scripts/check.sh")),
-    ("scripts/overview.sh", include_str!("../template/scripts/overview.sh")),
+    ("scripts/travel.sh", include_str!("../template/scripts/travel.sh")),
+    ("scripts/view.sh", include_str!("../template/scripts/view.sh")),
+    ("scripts/rename.sh", include_str!("../template/scripts/rename.sh")),
+    ("rules/Writing.md", include_str!("../template/Writing.md")),
 ];
 
 const FOLDERS: [&str; 7] = ["world/characters", "world/places", "world/objects", "world/lore", "world/plans", "world/maps", "manuscript"];

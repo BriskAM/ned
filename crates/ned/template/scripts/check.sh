@@ -1,3 +1,3 @@
 #!/bin/sh
-# Lists the problems in this world. Ends with 1 when there are some.
-cd "$(dirname "$0")/.." && exec ned check --world .
+# Problems in canon, then what each alternate adds. Ends with 1 when there are some.
+cd "$(dirname "$0")/.." && exec ned check --all --world .

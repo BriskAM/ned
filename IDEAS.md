@@ -25,8 +25,15 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Jobs that check conflicts | done: `ned check --all` |
 | Storage efficiency; old alternates archived and restored | done: git tags, no archive files |
 | Another version control if better | decided: keep git |
-| Fast, token-saving queries for agents, with standard addresses | done: brief, get, grep, pack, path |
+| Fast, token-saving queries for agents, with standard addresses | dropped: agents use their own tools and the structure page |
+| Scripts in the vault in place of ned commands | done |
+| A `rules/` folder for writing rules; lore stays in `world/lore` | done |
 | Graph knowledge base (a graph database or embeddings) | dropped: links in memory are enough |
+| Compare with Novelcrafter and list what remains | done, see below |
+| Facts that change as the story goes (Novelcrafter calls them progressions) | open: proposed as a `Chapter, Note, Fact, Now` table |
+| Matrix: which person or place is in which chapter | open |
+| Subplots | open |
+| A git tag for each chapter, to see the codex as it was then | open |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 

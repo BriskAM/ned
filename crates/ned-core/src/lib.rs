@@ -8,7 +8,7 @@ pub mod time;
 pub mod travel;
 mod checks;
 mod group;
-mod query;
+mod export;
 pub mod map;
 mod rename;
 mod view;
@@ -47,7 +47,7 @@ impl Kind {
             "objects" | "items" | "entities" => Kind::Object,
             "lore" | "history" | "systems" | "societies" => Kind::Lore,
             "plans" | "arcs" | "planning" | "threads" => Kind::Plan,
-            "continuity" => Kind::Reference,
+            "continuity" | "rules" => Kind::Reference,
             "events" | "timeline" => Kind::Event,
             "maps" => Kind::Map,
             "reference" => Kind::Reference,

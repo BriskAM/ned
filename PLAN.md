@@ -1324,7 +1324,8 @@ No open question blocks M0.
 ## 19. Added while building (23 December 2026)
 
 - **Tags.** A `- Tags: a, b` line in a note. A `Tag | Colour` table gives colours. A tag with a colour name has that colour. The tree filters by tag, search takes `#tag`, and the reading view adds and removes tags. This is the first place where the app writes a note: it changes only the `Tags:` line.
-- **Grouping.** The tree groups by kind, tag, family name or home. `ned list --group <field>` groups by any field.
+- **Grouping.** The tree groups by kind, tag, family name or home.
 - **Residents.** A place shows the people whose `Home`, `Lives`, `Lodges` or `Works at` line points to it or to a part of it.
-- **Vault scaffold.** `ned init`, `ned new`, `ned formats`, and a `scripts/` folder. ned never runs a vault script by itself, and `scripts/` is not on the PATH.
+- **Agents.** No query commands. Agents read the files with their own tools, helped by the structure page in `AGENTS.md`. Scripts cover the computed jobs: checks, travel, views and rename.
+- **Vault scaffold.** `ned init`, `ned new`, `ned formats`, with `scripts/` and `rules/` folders. ned never runs a vault script by itself, and `scripts/` is not on the PATH.
 - Open ideas are in `IDEAS.md`.

@@ -207,24 +207,23 @@ fn an_archived_alternate_comes_back() {
 }
 
 #[test]
-fn small_answers_for_agents() {
-    let w = world();
-    assert_eq!(w.get("Maud Quillon.Home").unwrap(), "Tarn Abbey");
-    assert_eq!(w.get("Ilsa.Born").unwrap(), "9 Sow 188");
-    assert!(w.get("Ilsabet Dray#Backstory").unwrap().starts_with("## Backstory"));
-    assert!(w.get("Ilsabet Dray#Nope").unwrap_err().to_string().contains("Summary"));
-    let brief = w.brief(w.find("Pell").unwrap());
-    assert!(brief.contains("people here: Maud Quillon, Nell Farrow, Tobin Farrow"), "{brief}");
-    let (lines, total) = w.grep("loft", 2);
-    assert!(lines.len() == 2 && total > 2);
-    let chain = w.connection(w.find("Wren Quillon").unwrap(), w.find("Tobin Dray").unwrap()).unwrap();
-    assert_eq!(chain.len(), 2);
-    assert!(w.pack(w.find("01 The Empty Loft").unwrap()).contains("Stonecap Mill [Places]"));
-}
-
-#[test]
 fn a_fact_table_is_read_as_facts() {
     let parsed = ned_core::md::parse("## At a glance\n\n| | |\n|---|---|\n| **Home** | [[Pell]] |\n| plain | row |\n");
     let facts: Vec<_> = parsed.fields.iter().map(|f| (f.key.as_str(), f.value.as_str())).collect();
     assert_eq!(facts, [("Home", "[[Pell]]")]);
+}
+
+#[test]
+fn a_view_can_be_written_out() {
+    let dir = std::env::temp_dir().join(format!("ned-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let w = view(None, Some("01"));
+    w.export(&dir).unwrap();
+    assert!(!dir.join("manuscript/02 The Weight of Brass.md").exists());
+    let tobin = std::fs::read_to_string(dir.join("world/characters/Tobin Dray.md")).unwrap();
+    assert!(!tobin.contains("courier"), "{tobin}");
+    assert!(!dir.join("world/plans/The Missing Bell.md").exists());
+    assert!(w.export(&dir).is_err(), "a folder with files is left alone");
+    assert!(w.export(&w.root.join("out")).is_err(), "not inside the world");
+    std::fs::remove_dir_all(dir).unwrap();
 }

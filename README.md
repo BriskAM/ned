@@ -11,7 +11,7 @@ This is an early prototype.
 - ⌘K search: `c ` characters, `l ` places, `e ` events, `o ` objects, `p ` plans, `#tag`.
 - A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins.
 - Checks for broken links, one-way relations, date conflicts and impossible journeys.
-- A `ned` command that gives a script or an agent the same answers.
+- A structure page for agents, and a few scripts for the jobs that must be computed.
 
 ## Run it
 
@@ -24,7 +24,7 @@ sh scripts/bundle.sh                       # builds target/ned.app
 ```
 
 Make a new world with `ned init <folder>`. `ned formats` prints how the files are written.
-`ned help` lists all commands.
+The scripts in a world use these commands: `ned help` lists them.
 
 ## Keys
 
