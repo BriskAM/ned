@@ -211,7 +211,11 @@ impl Ned {
 }
 
 impl Render for Ned {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Shortcuts travel from the focused element, so something must have focus.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
         let p = self.palette(cx);
 
         let mut columns = h_resizable("columns");

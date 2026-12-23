@@ -198,6 +198,21 @@ impl World {
     /// Every note joined to this one in either direction, once each.
     pub fn neighbors(&self, id: Id) -> Vec<Edge> {
         let mut all = self.out[id].clone();
+        // A chapter has no metadata, so the names in its text are its links.
+        let named = |chapter: Id| self.mentions[chapter].iter().filter_map(|m| m.candidates.first().copied());
+        let mut add = |to: Id, label: &str| {
+            if to != id && !all.iter().any(|a| a.to == to) {
+                all.push(Edge { to, label: label.into() });
+            }
+        };
+        if self.notes[id].kind == Kind::Chapter {
+            named(id).for_each(|to| add(to, "named"));
+        } else {
+            self.notes
+                .iter()
+                .filter(|n| n.kind == Kind::Chapter && named(n.id).any(|to| to == id))
+                .for_each(|n| add(n.id, "names it"));
+        }
         for e in &self.back[id] {
             if !all.iter().any(|a| a.to == e.to) {
                 all.push(e.clone());

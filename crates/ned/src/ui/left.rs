@@ -119,7 +119,7 @@ impl Ned {
         let mut last = None;
         for (i, edge) in links.iter().enumerate() {
             let other = self.world.note(edge.to);
-            if other.kind == Kind::Reference {
+            if other.kind == Kind::Reference || edge.label == "names it" {
                 continue;
             }
             if last != Some(other.kind) {
@@ -132,7 +132,7 @@ impl Ned {
                     .pl_10()
                     .child(icon(kind_icon(other.kind), p.kind(other.kind)))
                     .child(other.title.clone())
-                    .when(edge.label != "link", |d| d.child(div().text_xs().text_color(p.muted).child(edge.label.clone())))
+                    .when(edge.label != "link" && edge.label != "named", |d| d.child(div().text_xs().text_color(p.muted).child(edge.label.clone())))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(to, cx))),
             );
         }

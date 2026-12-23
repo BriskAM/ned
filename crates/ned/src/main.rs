@@ -1,5 +1,7 @@
 mod app;
 mod cli;
+#[cfg(feature = "shot")]
+mod shot;
 mod theme;
 mod ui;
 
@@ -25,7 +27,7 @@ fn main() {
     }
     let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
         theme::apply(cx);
         cx.bind_keys([
@@ -54,7 +56,18 @@ fn main() {
             ..Default::default()
         };
         let root = root.clone();
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::Ned::new(&root, window, cx))).detach_and_log_err(cx);
+        let opened = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::Ned::new(&root, window, cx)));
+        #[cfg(feature = "shot")]
+        if let Some(out) = std::env::var_os("NED_SHOT").map(PathBuf::from) {
+            cx.spawn(async move |cx| {
+                if let Ok((window, ned)) = opened.await {
+                    cx.update(|cx| shot::run(window, ned, out, cx));
+                }
+            })
+            .detach();
+            return;
+        }
+        opened.detach_and_log_err(cx);
         cx.activate(true);
     });
 }

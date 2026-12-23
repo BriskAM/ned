@@ -13,3 +13,8 @@ gpui-kit = "=1.1.0"
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
 gpui-libghostty = "=0.4.2-rc.1"
 notify = "8"
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[features]
+# Lets ned save pictures of its own window, for checks without screen capture.
+shot = ["dep:image", "gpui-kit/test-support", "gpui_platform/test-support"]

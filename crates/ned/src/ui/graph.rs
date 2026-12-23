@@ -63,7 +63,7 @@ fn draw(world: &World, nodes: Vec<Node>, edges: Vec<(usize, usize)>, centre: Opt
 
 /// One note in the middle, its neighbours around it.
 pub fn local(world: &World, centre: Id, p: Palette) -> AnyElement {
-    let around: Vec<Id> = world.neighbors(centre).into_iter().map(|e| e.to).filter(|id| world.note(*id).kind != Kind::Reference).take(10).collect();
+    let around: Vec<Id> = world.neighbors(centre).into_iter().map(|e| e.to).filter(|id| !matches!(world.note(*id).kind, Kind::Reference | Kind::Chapter)).take(10).collect();
     if around.is_empty() {
         return div().px_2().flex().gap_1().text_color(p.muted).child(icon(IconName::Network, p.muted)).child("No links yet").into_any_element();
     }

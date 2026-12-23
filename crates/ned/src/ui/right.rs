@@ -7,7 +7,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use ned_core::{Check, Id};
+use ned_core::{Check, Id, Kind};
 
 /// A `git diff --word-diff=plain` text, with old words struck and new words green.
 pub fn diff_text(text: &str, p: Palette) -> Div {
@@ -116,8 +116,9 @@ impl Ned {
             return body.child(caption("Open a note to see its links", p));
         };
         let mut body = body.child(graph::local(&self.world, id, p)).child(caption("Links", p));
-        for (i, edge) in self.world.neighbors(id).into_iter().enumerate() {
-            let label = if edge.label == "link" { String::new() } else { edge.label };
+        let links = self.world.neighbors(id).into_iter().filter(|e| !matches!(self.world.note(e.to).kind, Kind::Reference | Kind::Chapter));
+        for (i, edge) in links.enumerate() {
+            let label = if edge.label == "link" || edge.label == "named" { String::new() } else { edge.label };
             body = body.child(self.note_row(("neighbor", i), edge.to, label, p, cx));
         }
         let seen = self.world.seen_in(id);

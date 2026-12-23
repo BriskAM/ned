@@ -1,0 +1,175 @@
+//! Saves pictures of the window, so the interface can be checked without
+//! permission to record the screen. Only in builds with the `shot` feature.
+
+use crate::app::{BottomTab, Ned, RightMode, Scope, Tab};
+use gpui_kit::*;
+use std::path::PathBuf;
+use std::time::Duration;
+
+type Step = fn(&mut Ned, &mut Window, &mut Context<Ned>);
+
+fn save(window: &mut Window, cx: &mut App, path: PathBuf) {
+    window.draw(cx).clear(cx);
+    match window.render_to_image() {
+        Ok(image) => {
+            if let Err(error) = image.save(&path) {
+                eprintln!("shot {}: {error}", path.display());
+            }
+        }
+        Err(error) => eprintln!("shot {}: {error:#}", path.display()),
+    }
+}
+
+/// Sends real mouse and key events to the window, and reports what opened.
+async fn check_input(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, cx: &mut AsyncApp) {
+    let wait = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(900));
+    let report = |what: &str, cx: &mut AsyncApp| {
+        let title = ned.read_with(cx, |ned, cx| {
+            let note = ned.current().map_or("nothing".into(), |id| ned.world.note(id).title.clone());
+            format!("{note}{}", if ned.search_open { format!(" (search {:?})", ned.search.read(cx).value()) } else { String::new() })
+        });
+        eprintln!("shot input: {what} -> {title}");
+    };
+    // The first name in the first chapter.
+    let at = point(px(360.), px(161.));
+    let modifiers = Modifiers::default();
+    let _ = window.update(cx, |_, window, cx| {
+        window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx);
+    });
+    wait(cx).await;
+    let _ = window.update(cx, |_, window, cx| save(window, cx, out.join("0-hover.png")));
+    let _ = window.update(cx, |_, window, cx| {
+        window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, modifiers, click_count: 1, first_mouse: false }), cx);
+        window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, modifiers, click_count: 1 }), cx);
+    });
+    wait(cx).await;
+    report("click on the first name", cx);
+    for (label, keys) in [
+        ("cmd-[", &["cmd-["][..]),
+        ("cmd-] ", &["cmd-]"][..]),
+        ("cmd-k, l, space, t, a, r", &["cmd-k", "l", "space", "t", "a", "r"][..]),
+        ("enter", &["enter"][..]),
+        ("cmd-\\", &["cmd-\\"][..]),
+        ("cmd-w", &["cmd-w"][..]),
+    ] {
+        for key in keys {
+            let _ = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                let mut stroke = Keystroke::parse(key).expect("a known key");
+                if !stroke.modifiers.platform {
+                    stroke = stroke.with_simulated_ime();
+                }
+                let inside = ned.read(cx).focus.clone().contains_focused(window, cx);
+                let handled = window.dispatch_keystroke(stroke, cx);
+                eprintln!("shot key: {key} handled={handled} focused={} inside={inside}", window.focused(cx).is_some());
+            });
+            cx.background_executor().timer(Duration::from_millis(120)).await;
+        }
+        wait(cx).await;
+        report(label, cx);
+    }
+}
+
+fn open(ned: &mut Ned, name: &str, cx: &mut Context<Ned>) {
+    if let Some(id) = ned.world.find(name) {
+        ned.open(id, cx);
+    }
+}
+
+const STEPS: &[(&str, Step)] = &[
+    ("1-chapter", |_, _, _| {}),
+    ("2-character", |ned, _, cx| {
+        open(ned, "Ilsabet Dray", cx);
+        if let Some(id) = ned.current() {
+            let path: PathBuf = ned.world.note(id).path.clone();
+            ned.expanded.insert(path);
+        }
+    }),
+    ("3-git-travel", |ned, window, cx| {
+        open(ned, "Stonecap Mill", cx);
+        ned.right_mode = RightMode::Git;
+        ned.scope = Scope::Project;
+        ned.travel_to = ned.world.find("Tarn Abbey").map(|id| ned.world.note(id).path.clone());
+        ned.set_bottom(BottomTab::Travel, window, cx);
+    }),
+    ("4-timeline-project", |ned, window, cx| {
+        ned.right_mode = RightMode::Links;
+        ned.set_bottom(BottomTab::Timeline, window, cx);
+    }),
+    ("5-search", |ned, window, cx| ned.open_search("c ", window, cx)),
+    ("6-split-map", |ned, window, cx| {
+        ned.close_search(window, cx);
+        ned.scope = Scope::File;
+        ned.split(false, cx);
+        open(ned, "Map of the Quern Hills", cx);
+    }),
+    ("7-git-file", |ned, _, cx| {
+        ned.panes.truncate(1);
+        ned.focused = 0;
+        open(ned, "Maud Quillon", cx);
+        ned.right_mode = RightMode::Git;
+        ned.scope = Scope::File;
+        if let Some(Tab::Note(_)) = ned.pane().tab() {
+            ned.refresh_git(cx);
+        }
+    }),
+];
+
+pub fn run(window: AnyWindowHandle, ned: Entity<Ned>, out: PathBuf, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(900));
+        pause(cx).await;
+        check_input(window, &ned, &out, cx).await;
+        for (name, step) in STEPS {
+            let _ = window.update(cx, |_, window, cx| {
+                ned.update(cx, |ned, cx| {
+                    step(ned, window, cx);
+                    cx.notify();
+                });
+                window.refresh();
+            });
+            pause(cx).await;
+            let _ = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                match window.render_to_image() {
+                    Ok(image) => {
+                        if let Err(error) = image.save(out.join(format!("{name}.png"))) {
+                            eprintln!("shot {name}: {error}");
+                        }
+                    }
+                    Err(error) => eprintln!("shot {name}: {error:#}"),
+                }
+            });
+        }
+        // The terminal is a native layer, so it needs its own picture.
+        let _ = window.update(cx, |_, window, cx| {
+            ned.update(cx, |ned, cx| {
+                ned.set_bottom(BottomTab::Terminal, window, cx);
+                if let Some(terminal) = &ned.terminal {
+                    terminal.update(cx, |terminal, _| terminal.set_hidden_rendering(true));
+                }
+            });
+        });
+        pause(cx).await;
+        pause(cx).await;
+        pause(cx).await;
+        let _ = window.update(cx, |_, _, cx| {
+            let Some(terminal) = ned.read(cx).terminal.clone() else { return };
+            let shot = terminal.update(cx, |terminal, _| terminal.snapshot());
+            match shot {
+                Ok(frame) => {
+                    let size = frame.size(0);
+                    let mut pixels = frame.as_bytes(0).unwrap_or_default().to_vec();
+                    pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                    let (w, h) = (i32::from(size.width) as u32, i32::from(size.height) as u32);
+                    if let Some(image) = image::RgbaImage::from_raw(w, h, pixels) {
+                        let _ = image.save(out.join("8-terminal.png"));
+                    }
+                }
+                Err(error) => eprintln!("shot terminal: {error}"),
+            }
+        });
+        cx.update(|cx| cx.quit());
+    })
+    .detach();
+}

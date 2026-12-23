@@ -96,7 +96,7 @@ impl World {
                             a.3,
                             name(b.2),
                             b.3,
-                            trip.hours
+                            (trip.hours * 100.0).round() / 100.0
                         ),
                         note: a.0,
                     });

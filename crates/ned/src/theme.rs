@@ -87,19 +87,28 @@ pub fn apply(cx: &mut App) {
     };
     Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
     let p = Palette::get(dark);
-    let theme = Theme::global_mut(cx);
-    theme.font_size = px(14.);
-    theme.colors.background = p.editor;
-    theme.colors.foreground = p.text;
-    theme.colors.muted = p.panel;
-    theme.colors.muted_foreground = p.muted;
-    theme.colors.border = p.border;
-    theme.colors.link = p.accent;
-    theme.colors.link_hover = p.accent;
-    theme.colors.link_active = p.accent;
-    theme.colors.popover = p.panel;
-    theme.colors.popover_foreground = p.text;
-    theme.colors.title_bar = p.bar;
-    theme.colors.title_bar_border = p.border;
-    theme.colors.input = p.border;
+    // `update` also rebuilds the text view styles that come from these colours.
+    Theme::update(cx, |theme| {
+        theme.font_size = px(14.);
+        theme.colors.background = p.editor;
+        theme.colors.foreground = p.text;
+        theme.colors.muted = p.panel;
+        theme.colors.muted_foreground = p.muted;
+        theme.colors.border = p.border;
+        theme.colors.link = p.accent;
+        theme.colors.link_hover = p.accent;
+        theme.colors.link_active = p.accent;
+        theme.colors.popover = p.panel;
+        theme.colors.popover_foreground = p.text;
+        theme.colors.title_bar = p.bar;
+        theme.colors.title_bar_border = p.border;
+        theme.colors.input = p.border;
+        theme.colors.primary = p.accent;
+        theme.colors.table = p.editor;
+        theme.colors.table_even = p.editor;
+        theme.colors.table_head = p.panel;
+        theme.colors.table_head_foreground = p.muted;
+        theme.colors.table_row_border = p.border;
+        theme.colors.table_hover = p.hover;
+    });
 }

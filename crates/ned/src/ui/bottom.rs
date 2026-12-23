@@ -145,7 +145,7 @@ impl Ned {
 
         let cell = || div().flex_none().w(px(110.));
         let mut table = div().id("travel-table").flex_1().min_w_0().flex().flex_col().overflow_y_scroll().px_1();
-        let mut header = div().flex().px_2().text_xs().text_color(p.muted).child(div().w(px(160.)).child("To"));
+        let mut header = div().flex().gap_1p5().px_2().text_xs().text_color(p.muted).child(div().flex_none().w(px(160.)).child("To"));
         for mode in &modes {
             header = header.child(cell().child(mode.name.clone()));
         }
@@ -157,7 +157,7 @@ impl Ned {
                 continue;
             }
             let path = self.world.note(to).path.clone();
-            let mut line = row(("to", i), p).when(target == Some(to), |d| d.bg(p.active)).child(div().w(px(160.)).child(self.world.note(to).title.clone()));
+            let mut line = row(("to", i), p).when(target == Some(to), |d| d.bg(p.active)).child(div().flex_none().w(px(160.)).child(self.world.note(to).title.clone()));
             for mode in &modes {
                 let only = [mode.name.clone()];
                 let text = travel::fastest(&self.world, from, to, &only, self.month.as_deref()).map_or("·".to_string(), |t| hours(t.hours));

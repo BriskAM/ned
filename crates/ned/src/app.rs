@@ -417,8 +417,10 @@ impl Ned {
         let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+        // The picture mode types its example command before the shell starts.
+        let first = if cfg!(feature = "shot") { "eval \\\"$NED_RUN\\\"; " } else { "" };
         let command = format!(
-            "/bin/sh -c \"export NED_WORLD={} PATH={}:\\\"$PATH\\\"; exec {shell} -l\"",
+            "/bin/sh -c \"export NED_WORLD={} PATH={}:\\\"$PATH\\\"; {first}exec {shell} -l\"",
             quote(&self.world.root),
             quote(&bin),
         );
