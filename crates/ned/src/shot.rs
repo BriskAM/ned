@@ -332,6 +332,7 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
                             "travel" => BottomTab::Travel,
                             "assets" => BottomTab::Assets,
                             "scenes" => BottomTab::Scenes,
+                            "knowledge" => BottomTab::Knowledge,
                             _ => BottomTab::Terminal,
                         };
                         ned.set_bottom(tab, window, cx);

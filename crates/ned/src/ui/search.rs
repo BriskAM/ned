@@ -48,6 +48,8 @@ pub const COMMANDS: &[Command] = commands![
     ("Scenes", ShowScenes),
     ("Travel times", ShowTravel),
     ("Assets", ShowAssets),
+    ("Who knows what, claims and lies", ShowKnowledge),
+    ("Saved views", SavedViews),
     ("Links of this note", ShowLinks),
     ("Git changes", ShowChanges),
     ("File history", ShowHistory),

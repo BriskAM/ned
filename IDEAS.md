@@ -110,3 +110,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Drag a tab to the edge of a pane to split it | open |
 | A daily word goal | open |
 | A full right click menu for files and folders | done |
+| Who knows what at a chapter, claims and lies | done |
+| Ages on the timeline | done |
+| Drag a tab to an edge to split | done |
+| Saved views | done |

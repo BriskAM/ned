@@ -14,6 +14,8 @@ pub mod popup;
 mod scenes;
 mod search;
 mod looks;
+mod knowledge;
+mod views;
 mod file_menu;
 mod tab_bar;
 pub use looks::look_matches;
@@ -168,6 +170,7 @@ pub fn bottom_hint(button: Stateful<Div>, tab: BottomTab) -> Stateful<Div> {
         BottomTab::Timeline => hint_key(button, "Timeline", crate::ShowTimeline),
         BottomTab::GitGraph => hint_key(button, "Git graph", crate::ShowGitGraph),
         BottomTab::Scenes => hint_key(button, "Scenes", crate::ShowScenes),
+        BottomTab::Knowledge => hint_key(button, "Who knows what", crate::ShowKnowledge),
         BottomTab::Travel => hint_key(button, "Travel times", crate::ShowTravel),
         BottomTab::Assets => hint_key(button, "Assets", crate::ShowAssets),
     }

@@ -35,6 +35,9 @@ This is an early prototype.
 - The status bar counts the words of the open note. Its hint has the count of the manuscript.
 - Each note keeps its place while you look at others.
 - Search remembers. Before you type it shows recent searches, recent files and notes related to the open one; later it puts what you use often first. This is kept outside the world folder.
+- Who knows what, up to any chapter, and a table of claims: what is true, who says it and who believes it (⌘7).
+- The timeline shows each person's age at that time.
+- Save the filters and open tabs as a named view (⌥⌘V). Drag a tab to the right or lower edge to split.
 - Tabs come back when ned starts, and a closed tab comes back with ⇧⌘T.
 - Drag a tab along its row, to the other pane, or down into the bottom panel, where a note stays open next to the main view. Every bottom tab can close too; its button in the status bar brings it back.
 - Give any note or file its own icon and colour, and find it with `:crown` or `:red` in search.
@@ -68,6 +71,8 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | ⇧⌘T | Reopen the closed tab |
 | ⇧⌘C | Copy a link to the note |
 | ⌥⌘R | Show the file in Finder |
+| ⌘7 | Who knows what, claims and lies |
+| ⌥⌘V | Saved views |
 | ⌥⌘C, ⌥⇧⌘C | Copy the path, the relative path |
 | F2 | Rename the file |
 | ⌥⌘I, ⌥⌘G | Icon and colour, tags of this file |

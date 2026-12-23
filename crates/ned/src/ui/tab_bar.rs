@@ -18,6 +18,7 @@ pub fn tool_icon(tab: BottomTab) -> IconName {
         BottomTab::Scenes => IconName::Grid3x3,
         BottomTab::Travel => IconName::Route,
         BottomTab::Assets => IconName::Image,
+        BottomTab::Knowledge => IconName::Lightbulb,
     }
 }
 

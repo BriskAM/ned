@@ -21,6 +21,12 @@ pub enum Pick {
     Facet(Kind, String, String),
     ClearFacets(Kind),
     Tag(String),
+    Known(Option<String>),
+    OpenView(String),
+    SaveView(String),
+    DeleteView(String),
+    /// A line that only says something.
+    Nothing,
 }
 
 pub struct Entry {
@@ -69,6 +75,8 @@ impl Ned {
                 ViewMenu::Look => "Search icons, or type a colour…",
                 ViewMenu::Timeline => "Search timelines…",
                 ViewMenu::AsOf => "Search chapters…",
+                ViewMenu::Known => "Search chapters…",
+                ViewMenu::Views => "Open a view, or name a new one…",
             };
             self.picker.update(cx, |input, cx| {
                 input.set_placeholder(hint, window, cx);
@@ -110,6 +118,17 @@ impl Ned {
                 }
             }
             ViewMenu::Facets(_) | ViewMenu::Tags | ViewMenu::Look => {}
+            ViewMenu::Known => {
+                for chapter in std::iter::once(None).chain(self.chapter_titles.iter().cloned().map(Some)) {
+                    let name = chapter.clone().unwrap_or_else(|| "All chapters".into());
+                    out.push(entry("Knowledge up to", name, String::new(), chapter == self.known_upto, Pick::Known(chapter)));
+                }
+            }
+            ViewMenu::Views => {
+                for name in self.saved_views() {
+                    out.push(entry("Saved views", name.clone(), String::new(), false, Pick::OpenView(name)));
+                }
+            }
             ViewMenu::Timeline => {
                 let view = &self.world.view;
                 for alternate in std::iter::once(None).chain(self.world.alternates.iter().cloned().map(Some)) {
@@ -169,6 +188,18 @@ impl Ned {
             _ => {}
         }
         out.retain(|e| e.title.to_lowercase().contains(&wanted) || e.note.to_lowercase().contains(&wanted) || e.detail.to_lowercase().contains(&wanted) || e.section.to_lowercase().contains(&wanted));
+        if which == ViewMenu::Views {
+            let views = self.saved_views();
+            if typed.is_empty() {
+                out.push(entry("Save", "Type a name to save what is open".into(), String::new(), false, Pick::Nothing));
+            } else {
+                let word = if views.contains(&typed) { "Replace" } else { "Save as" };
+                out.push(entry("Save", format!("{word} {typed}"), String::new(), false, Pick::SaveView(typed.clone())));
+                for name in views.into_iter().filter(|v| v.to_lowercase().contains(&wanted)) {
+                    out.push(entry("Delete", format!("Delete {name}"), String::new(), false, Pick::DeleteView(name)));
+                }
+            }
+        }
         if which == ViewMenu::Tags && !wanted.is_empty() && !out.iter().any(|e| matches!(&e.pick, Pick::Tag(t) if *t == wanted)) {
             out.push(entry("New", format!("Add tag {wanted}"), String::new(), false, Pick::Tag(wanted.clone())));
         }
@@ -210,6 +241,11 @@ impl Ned {
                 return cx.notify();
             }
             Pick::Tag(tag) => return self.toggle_target_tag(&tag, cx),
+            Pick::Known(chapter) => self.known_upto = chapter,
+            Pick::OpenView(name) => self.open_view_named(&name, window, cx),
+            Pick::SaveView(name) => self.save_view(&name, cx),
+            Pick::DeleteView(name) => self.delete_view(&name, cx),
+            Pick::Nothing => return,
             Pick::Branch(name) => self.switch_branch(name, false, cx),
             Pick::NewBranch(name) => self.switch_branch(name, true, cx),
         }
@@ -322,7 +358,7 @@ impl Ned {
         let scale = crate::theme::scale();
         let (wide, room) = (px(wide * scale), self.viewport);
         card = match which {
-            ViewMenu::Tags => card,
+            ViewMenu::Tags | ViewMenu::Known | ViewMenu::Views => card,
             ViewMenu::Facets(_) => {
                 let tall = px((children as f32 * 21. + 54.).min(414.) * scale);
                 let top = (self.menu_at + px(12. * scale)).min(room.height - tall - px(12.)).max(px(34. * scale));
@@ -346,7 +382,7 @@ impl Ned {
             .inset_0()
             .occlude()
             // The tags of a file open where its icon panel does.
-            .when(which == ViewMenu::Tags, |d| d.flex().justify_center().items_start().pt(rems(72. / 14.)))
+            .when(matches!(which, ViewMenu::Tags | ViewMenu::Known | ViewMenu::Views), |d| d.flex().justify_center().items_start().pt(rems(72. / 14.)))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.view_menu = None;
                 this.focus.focus(window, cx);

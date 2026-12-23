@@ -1,5 +1,6 @@
 //! The bottom panel: terminal, timeline and travel times.
 
+use ned_core::knowledge;
 use super::{caption, chip, lanes, row};
 use crate::app::{BottomTab, Ned};
 use crate::theme::Palette;
@@ -28,14 +29,26 @@ impl Ned {
             BottomTab::GitGraph => self.git_graph(p, cx).into_any_element(),
             BottomTab::Travel => self.travel(p, cx).into_any_element(),
             BottomTab::Scenes => self.scene_panel(p, cx).into_any_element(),
+            BottomTab::Knowledge => self.knowledge_panel(p, cx).into_any_element(),
             BottomTab::Assets => self.asset_panel(p, cx).into_any_element(),
         }
     }
 
     fn timeline(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let cal = ned_core::time::Calendar::of(&self.world);
-        let names = |people: &[Id], place: Option<Id>| {
-            let people: Vec<_> = people.iter().map(|&id| self.world.note(id).title.as_str()).collect();
+        // With a birth date, each name says the age at that time.
+        let names = |people: &[Id], place: Option<Id>, at: &str| {
+            let at = cal.parse(at);
+            let people: Vec<String> = people
+                .iter()
+                .map(|&id| {
+                    let name = &self.world.note(id).title;
+                    match knowledge::born(&self.world, &cal, id).zip(at).and_then(|(born, at)| knowledge::age(born, at)) {
+                        Some(age) => format!("{name} ({age})"),
+                        None => name.clone(),
+                    }
+                })
+                .collect();
             let mut text = people.join(", ");
             if let Some(place) = place {
                 if !text.is_empty() {
@@ -62,7 +75,7 @@ impl Ned {
             let clock = ned_core::time::clock(&scene.time).unwrap_or(0.0);
             let at = cal.parse(&scene.date).map_or(0, |d| cal.ordinal(d) * 1440 + (clock * 60.0) as i64);
             let when = if self.told { self.world.note(chapter).title.clone() } else { format!("{}  {}", dated(&scene.date), scene.time) };
-            let mut who = names(&scene.people, scene.place);
+            let mut who = names(&scene.people, scene.place, &scene.date);
             if self.told {
                 who = format!("{}  ·  {who}", scene.date);
             }
@@ -77,7 +90,7 @@ impl Ned {
                     continue;
                 }
                 let at = cal.order(&event.date).saturating_mul(1440);
-                lines.push((at, dated(&event.date), event.text.clone(), names(&event.who, event.place), None, event.note));
+                lines.push((at, dated(&event.date), event.text.clone(), names(&event.who, event.place, &event.date), None, event.note));
             }
             lines.sort_by_key(|l| l.0);
         }
@@ -96,7 +109,7 @@ impl Ned {
         // Each plot gets a lane that leaves the main line while it runs.
         let drawn = ned_core::lanes::threads(&lines.iter().map(|l| l.4).collect::<Vec<_>>());
         let width = ned_core::lanes::width(&drawn);
-        let head = lanes::head(width, &[("Description", None), ("Who and where", Some(280.)), ("When", Some(170.))], p);
+        let head = lanes::head(width, &[("Description", None), ("Who and where", Some(340.)), ("When", Some(170.))], p);
         let mut list = div().id("moments").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
         for (i, ((_, when, what, who, plot, note), lane)) in lines.into_iter().zip(drawn).enumerate() {
             let colour = lanes::colour(lane.lane, p);
@@ -104,7 +117,7 @@ impl Ned {
             list = list.child(
                 lanes::row_of(("moment", i), &lane, width, p)
                     .child(lanes::main_cell(tag.into_iter(), what))
-                    .child(lanes::cell(280., who, p))
+                    .child(lanes::cell(340., who, p))
                     .child(lanes::cell(170., when, p))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))),
             );

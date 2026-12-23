@@ -206,8 +206,21 @@ impl Ned {
                     .min_h_0()
                     .drag_over::<DragTab>(move |s, _, _, _| s.bg(p.accent.opacity(0.08)))
                     .on_drop(cx.listener(move |this, drag: &DragTab, _, cx| this.move_tab(drag.from, drag.tab.clone(), Place::Pane(index), None, cx)))
-                    .child(body),
+                    .relative()
+                    .child(body)
+                    // While a tab is dragged, the edges offer a split.
+                    .when(self.panes.len() == 1 && cx.has_active_drag(), |d| d.child(self.split_zone(false, p, cx)).child(self.split_zone(true, p, cx))),
             )
+    }
+
+    /// The right or lower edge of the only pane, where a dropped tab splits it.
+    fn split_zone(&self, down: bool, p: Palette, cx: &mut Context<Self>) -> Div {
+        let zone = div().absolute().bottom_0();
+        let zone = if down { zone.left_0().right(relative(0.22)).h(relative(0.22)) } else { zone.right_0().top_0().w(relative(0.22)) };
+        zone.drag_over::<DragTab>(move |s, _, _, _| s.bg(p.accent.opacity(0.25))).on_drop(cx.listener(move |this, drag: &DragTab, _, cx| {
+            cx.stop_propagation();
+            this.split_drop(drag.from, drag.tab.clone(), down, cx);
+        }))
     }
 
     /// What a tab shows, in a pane or in the bottom panel.

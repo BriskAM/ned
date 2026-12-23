@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch, Commands, OpenSettings, ReopenTab, CloseOtherTabs, CopyLink, Reveal, ClearHistory, PickTimeline, PickChapter, SetIcon, EditTags, TagGuide, MoveTab, GoToHeading, CopyPath, CopyRelativePath, RenameFile]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch, Commands, OpenSettings, ReopenTab, CloseOtherTabs, CopyLink, Reveal, ClearHistory, PickTimeline, PickChapter, SetIcon, EditTags, TagGuide, MoveTab, GoToHeading, CopyPath, CopyRelativePath, RenameFile, ShowKnowledge, SavedViews]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -105,6 +105,8 @@ fn main() {
             KeyBinding::new("cmd-4", ShowScenes, None),
             KeyBinding::new("cmd-5", ShowTravel, None),
             KeyBinding::new("cmd-6", ShowAssets, None),
+            KeyBinding::new("cmd-7", ShowKnowledge, None),
+            KeyBinding::new("cmd-alt-v", SavedViews, None),
             KeyBinding::new("cmd-shift-l", ShowLinks, None),
             KeyBinding::new("ctrl-shift-g", ShowChanges, None),
             KeyBinding::new("cmd-shift-h", ShowHistory, None),

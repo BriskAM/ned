@@ -4,7 +4,7 @@ use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::tabs::{Closing, DockTab};
 use crate::ui::popup::Popup;
-use crate::{CopyPath, CopyRelativePath, RenameFile, GoToHeading, MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{SavedViews, ShowKnowledge, CopyPath, CopyRelativePath, RenameFile, GoToHeading, MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
@@ -100,6 +100,7 @@ pub enum BottomTab {
     Scenes,
     Travel,
     Assets,
+    Knowledge,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -115,6 +116,10 @@ pub enum ViewMenu {
     Tags,
     /// The icon and colour of the file that is the target.
     Look,
+    /// The chapter that the knowledge tab reads up to.
+    Known,
+    /// The saved views.
+    Views,
 }
 
 /// What git says, read away from the UI thread.
@@ -154,6 +159,11 @@ pub struct Ned {
     pub filter_menu: bool,
     /// The timeline shows reading order, not world time.
     pub told: bool,
+    /// The chapter that the knowledge tab reads up to. `None` is all.
+    pub known_upto: Option<String>,
+    /// The knowledge tab shows claims, not what people know.
+    pub claims: bool,
+    pub known_here: bool,
     /// The scenes show as a grid of who is where, not as stages.
     pub grid: bool,
     /// Where the buttons of the title bar are, so that each list opens under its own.
@@ -372,6 +382,9 @@ impl Ned {
             facets: Default::default(),
             filter_menu: false,
             told: false,
+            known_upto: None,
+            claims: false,
+            known_here: false,
             grid: false,
             view_menu: None,
             anchors: Default::default(),
@@ -498,7 +511,7 @@ impl Ned {
     }
 
     /// The open tabs as lines of text.
-    fn session_text(&self) -> String {
+    pub fn session_text(&self) -> String {
         let mut out = Session { down: self.vertical_split, panels: Some([self.show_left, self.show_right, self.show_bottom]), dock: true, tabs: Vec::new() };
         let kept = |place, active, tab: &Tab| {
             let (kind, path) = match tab {
@@ -531,8 +544,28 @@ impl Ned {
         }
     }
 
+    /// Puts the tabs and panels of a saved view in place of the open ones.
+    pub fn apply_session(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.panes = vec![Pane::default()];
+        self.focused = 0;
+        self.dock_on = 0;
+        self.dock_focused = false;
+        self.popups.clear();
+        self.restore_from(text, cx);
+        if self.dock.get(self.dock_on) == Some(&DockTab::Tool(BottomTab::Terminal)) {
+            self.start_terminal(window, cx);
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     fn restore(&mut self, cx: &mut Context<Self>) {
-        let session = Session::parse(&crate::settings::read_world("session", &self.world.root));
+        let text = crate::settings::read_world("session", &self.world.root);
+        self.restore_from(&text, cx);
+    }
+
+    fn restore_from(&mut self, text: &str, cx: &mut Context<Self>) {
+        let session = Session::parse(text);
         self.vertical_split = session.down;
         if let Some([left, right, bottom]) = session.panels {
             (self.show_left, self.show_right, self.show_bottom) = (left, right, bottom);
@@ -1769,6 +1802,8 @@ impl Ned {
         .on_action(cx.listener(|this, _: &ShowTerminal, window, cx| this.set_bottom(BottomTab::Terminal, window, cx)))
         .on_action(cx.listener(|this, _: &ShowTimeline, window, cx| this.set_bottom(BottomTab::Timeline, window, cx)))
         .on_action(cx.listener(|this, _: &ShowGitGraph, window, cx| this.set_bottom(BottomTab::GitGraph, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowKnowledge, window, cx| this.set_bottom(BottomTab::Knowledge, window, cx)))
+        .on_action(cx.listener(|this, _: &SavedViews, window, cx| this.pick(ViewMenu::Views, window, cx)))
         .on_action(cx.listener(|this, _: &ShowScenes, window, cx| this.set_bottom(BottomTab::Scenes, window, cx)))
         .on_action(cx.listener(|this, _: &ShowTravel, window, cx| this.set_bottom(BottomTab::Travel, window, cx)))
         .on_action(cx.listener(|this, _: &ShowAssets, window, cx| this.set_bottom(BottomTab::Assets, window, cx)))

@@ -8,6 +8,7 @@ pub mod force;
 pub mod front;
 pub mod git;
 pub mod history;
+pub mod knowledge;
 pub mod looks;
 pub mod lanes;
 pub mod md;

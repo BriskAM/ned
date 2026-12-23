@@ -47,7 +47,7 @@ pub enum Closing {
 }
 
 impl BottomTab {
-    pub const ALL: [BottomTab; 6] = [BottomTab::Terminal, BottomTab::Timeline, BottomTab::GitGraph, BottomTab::Scenes, BottomTab::Travel, BottomTab::Assets];
+    pub const ALL: [BottomTab; 7] = [BottomTab::Terminal, BottomTab::Timeline, BottomTab::GitGraph, BottomTab::Scenes, BottomTab::Travel, BottomTab::Assets, BottomTab::Knowledge];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -57,6 +57,7 @@ impl BottomTab {
             BottomTab::Scenes => "Scenes",
             BottomTab::Travel => "Travel",
             BottomTab::Assets => "Assets",
+            BottomTab::Knowledge => "Knowledge",
         }
     }
 }
@@ -194,6 +195,16 @@ impl Ned {
         if let Some(tab) = self.here().cloned().filter(|_| !below || self.dock_doc().is_some()) {
             self.move_tab(from, DockTab::Doc(tab), to, None, cx);
         }
+    }
+
+    /// Moves a dropped tab to a new second pane, beside or below the first.
+    pub fn split_drop(&mut self, from: Place, tab: DockTab, down: bool, cx: &mut Context<Self>) {
+        if self.panes.len() != 1 || matches!(tab, DockTab::Tool(_)) {
+            return;
+        }
+        self.panes.push(Pane::default());
+        self.vertical_split = down;
+        self.move_tab(from, tab, Place::Pane(1), None, cx);
     }
 
     /// Opens a tab beside the others as well, in the second pane.

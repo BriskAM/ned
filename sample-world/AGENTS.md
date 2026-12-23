@@ -51,6 +51,8 @@ out of git.
 | From \ To, then place names | Travel times in minutes |
 | Scene, Chapter, Date, Time, Place, People, then optional Unseen, Plots, Stage | The scene plan |
 | Chapter, Note, Section, What the reader learns | Reveals. Add rows after each chapter |
+| Chapter, Who, Knows, then optional How | What a person learns. A `## Knows` list is what they know from the start |
+| Claim, Truth, Said by, Believed by, then optional Chapter | Claims and lies. Truth is true, false or open |
 | Chapter, Note, Fact, Now | A fact that changes in the story. The note keeps the first value |
 | Tag, Colour | Tag colours |
 | Place, X %, Y % | Map pins. A text label on the SVG with a place name is a pin too |
