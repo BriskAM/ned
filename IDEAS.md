@@ -16,14 +16,16 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Tags on everything: events, scenes, sections of a note, map pins | open |
 | Search by tag (`#suspect` in Cmd K, `ned list --tag`) | done for notes |
 | Borrow what is interesting from Lorewright | ongoing, see below |
+| A small filter icon in place of rows of chips | done |
+| Clean, minimal UI like Zed. Quiet timeline. This is a standing rule. | done for now; keep |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 
 | Idea | State |
 |---|---|
-| Rename a note; every link follows | building |
-| One `context` command: all facts of a note in one call, for an agent | building |
-| Cmd K shows the matching line of a text search | building |
+| Rename a note; every link follows | done |
+| One `context` command: all facts of a note in one call, for an agent | done |
+| Cmd K shows the matching line of a text search | done |
 | Cmd K offers to make the note when nothing matches | open |
 | Claims: what is true, who lies, who believes it (good for a mystery) | open |
 | Family tree from parents and partners | open |
@@ -35,7 +37,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 
 | Idea | State |
 |---|---|
-| Rename a note and repair every link to it | open |
+| Rename a note and repair every link to it | done (command line) |
 | Edit mode in the app (cmd-e), then save | open |
 | Real map view: click a pin, see travel from it | open |
 | Save a view (grouping, tag filter, open tabs) with a name | open |

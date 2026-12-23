@@ -37,4 +37,7 @@ Dates are written as day, month, year: `14 Shear 212`.
 ## Commands
 
 `ned check`, `ned find`, `ned show`, `ned links`, `ned names`, `ned travel`, `ned list`,
-`ned who`, `ned tags`, `ned tag`, `ned new`. Add `--json` to most of them for data.
+`ned who`, `ned tags`, `ned tag`, `ned new`, `ned rename`, `ned context`. Add `--json` to most of them for data.
+
+Start with `ned context <name>`: it gives all facts of a note in one call. Rename only with
+`ned rename`, so that links follow. Use `--dry-run` first.

@@ -1,6 +1,6 @@
 //! One tree of the world. A note opens into its headings and its links.
 
-use super::{caption, chip, icon, kind_icon, row, tag_dots};
+use super::{caption, chip, icon, icon_button, kind_icon, menu, menu_row, row, tag_dots};
 use crate::app::{BottomTab, Ned};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -8,6 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::ops::Range;
 use ned_core::{GroupBy, Id, Kind};
+
+/// The ways to group the tree: the menu words and the core name.
+const WAYS: [(&str, &str); 4] = [("Kind", "kind"), ("Tag", "tag"), ("Family name", "family"), ("Home", "home")];
 
 impl Ned {
     /// Whether the tag filter keeps a note.
@@ -98,33 +101,75 @@ impl Ned {
         items
     }
 
-    /// The choice of grouping, and the tags to filter by.
+    /// One quiet line: what the tree shows, and the button that changes it.
     fn tree_head(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let ways = [("Kind", GroupBy::Kind), ("Tag", GroupBy::Tag), ("Family", GroupBy::Family), ("Home", GroupBy::Field("Home".into()))];
-        let mut groups = div().flex().items_center().gap_0p5().child(icon(IconName::Layers, p.muted));
-        for (label, by) in ways {
-            groups = groups.child(chip(label, self.group_by == by, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+        let by = WAYS.iter().find(|w| GroupBy::parse(w.1) == self.group_by).map_or("kind", |w| w.1);
+        let mut head = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .h(px(30.))
+            .pl_3()
+            .pr_1p5()
+            .text_xs()
+            .text_color(p.muted)
+            .border_b_1()
+            .border_color(p.border)
+            .child(format!("By {by}"));
+        if let Some(tag) = self.tag_filter.clone() {
+            let colour = p.named(self.world.tag_colour(&tag));
+            head = head.child(
+                chip("tag-on", false, p)
+                    .text_color(p.text)
+                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(tag.clone())
+                    .child(icon(IconName::X, p.muted))
+                    .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
+            );
+        }
+        head.child(div().flex_1()).child(icon_button("filter-menu", IconName::ListFilter, self.filter_menu, p).on_click(cx.listener(|this, _, _, cx| {
+            this.filter_menu = !this.filter_menu;
+            cx.notify();
+        })))
+    }
+
+    fn filter_menu(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let mut list = menu(p).top(px(30.)).right(px(4.)).child(caption("Group by", p).pt_1());
+        for (i, (label, name)) in WAYS.iter().enumerate() {
+            let by = GroupBy::parse(name);
+            list = list.child(menu_row(("group-by", i), self.group_by == by, p).child(*label).on_click(cx.listener(move |this, _, _, cx| {
                 this.group_by = by.clone();
+                this.filter_menu = false;
                 cx.notify();
             })));
         }
         let tags = self.world.all_tags();
-        let mut head = div().flex().flex_none().flex_col().gap_1().px_1p5().py_1().text_xs().border_b_1().border_color(p.border).child(groups);
         if !tags.is_empty() {
-            let mut row = div().flex().flex_wrap().gap_0p5();
-            for (i, (tag, _)) in tags.into_iter().enumerate() {
-                let on = self.tag_filter.as_ref() == Some(&tag);
-                let colour = p.named(self.world.tag_colour(&tag));
-                row = row.child(
-                    chip(("tag", i), on, p)
-                        .child(div().size(px(7.)).rounded_full().bg(colour))
-                        .child(tag.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
-                );
-            }
-            head = head.child(row);
+            list = list.child(caption("Show only tag", p));
         }
-        head
+        for (i, (tag, count)) in tags.into_iter().enumerate() {
+            let on = self.tag_filter.as_ref() == Some(&tag);
+            let colour = p.named(self.world.tag_colour(&tag));
+            list = list.child(
+                menu_row(("tag", i), on, p)
+                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(tag.clone())
+                    .child(div().flex_1())
+                    .child(div().text_color(p.muted).child(count.to_string()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.filter_menu = false;
+                        this.filter_tag(&tag, cx);
+                    })),
+            );
+        }
+        list.on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            // The button closes the menu itself.
+            if event.position.y > px(70.) || event.position.x > px(440.) {
+                this.filter_menu = false;
+                cx.notify();
+            }
+        }))
     }
 
     pub(super) fn left(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -137,7 +182,15 @@ impl Ned {
             }),
         )
         .size_full();
-        div().size_full().flex().flex_col().bg(p.panel).child(self.tree_head(p, cx)).child(div().flex_1().min_h_0().p_1().child(list))
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(p.panel)
+            .child(self.tree_head(p, cx))
+            .child(div().flex_1().min_h_0().p_1().child(list))
+            .when(self.filter_menu, |d| d.child(self.filter_menu(p, cx)))
     }
 
     fn tree_row(&self, i: usize, item: &Item, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {

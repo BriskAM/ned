@@ -63,6 +63,32 @@ pub fn tag_dots(world: &ned_core::World, id: ned_core::Id, p: Palette) -> Div {
     div().flex().flex_none().items_center().gap_0p5().children(world.note(id).tags.iter().map(|t| div().size(px(6.)).rounded_full().bg(p.named(world.tag_colour(t)))))
 }
 
+/// A small square button with one icon.
+pub fn icon_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(22.))
+        .rounded_sm()
+        .cursor_pointer()
+        .when(on, |d| d.bg(p.active))
+        .hover(move |s| s.bg(p.hover))
+        .child(icon(name, if on { p.text } else { p.muted }))
+}
+
+/// A floating list of choices. The caller places it.
+pub fn menu(p: Palette) -> Div {
+    div().absolute().w(px(200.)).flex().flex_col().p_1().bg(p.panel).border_1().border_color(p.border).rounded_md().shadow_lg().text_xs().occlude()
+}
+
+/// One choice in a menu, with a tick when it is on.
+pub fn menu_row(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
+    row(id, p).h(px(22.)).child(div().flex().flex_none().w(px(12.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
+}
+
 /// A toggle in a bar.
 pub fn chip(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     div()
@@ -162,8 +188,14 @@ impl Ned {
         if results.is_empty() {
             list = list.child(div().px_2().py_1().text_color(p.muted).child("No match"));
         }
+        // For a hit in the text, show the line that has the words.
+        let words: Vec<String> = self.search.read(cx).value().to_lowercase().split_whitespace().filter(|w| !w.starts_with('#') && w.len() > 1).map(String::from).collect();
+        let words = words.join(" ");
         for (i, id) in results.into_iter().enumerate() {
             let note = self.world.note(id);
+            let named = note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words));
+            let line = (!named).then(|| note.text.lines().find(|l| l.to_lowercase().contains(&words))).flatten();
+            let line: Option<String> = line.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
             list = list.child(
                 row(("result", i), p)
                     .h(px(28.))
@@ -171,6 +203,7 @@ impl Ned {
                     .child(icon(kind_icon(note.kind), p.kind(note.kind)))
                     .child(note.title.clone())
                     .child(tag_dots(&self.world, id, p))
+                    .children(line.map(|l| div().min_w_0().overflow_hidden().text_xs().text_color(p.muted).child(l)))
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(p.muted).child(note.kind.title()))
                     .on_click(cx.listener(move |this, _, window, cx| {

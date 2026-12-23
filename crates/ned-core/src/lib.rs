@@ -8,8 +8,10 @@ pub mod time;
 pub mod travel;
 mod checks;
 mod group;
+mod rename;
 
 pub use checks::Check;
+pub use rename::Rename;
 pub use group::{COLOURS, GroupBy, Resident, tags_in, with_tags};
 
 use anyhow::{Context as _, Result};

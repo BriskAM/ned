@@ -1,31 +1,32 @@
 //! The bottom panel: terminal, timeline and travel times.
 
-use super::{caption, chip, icon, row};
+use super::{caption, chip, row};
 use crate::app::{BottomTab, Ned};
 use crate::theme::Palette;
-use gpui_kit::assets::IconName;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use ned_core::{Id, Kind, travel};
 
-/// A card on a timeline line.
-fn mark(id: impl Into<ElementId>, when: String, what: String, color: Hsla, p: Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .flex()
-        .flex_col()
-        .w(px(150.))
-        .px_2()
-        .py_1()
-        .border_l_2()
-        .border_color(color)
-        .bg(p.panel)
-        .rounded_sm()
-        .cursor_pointer()
-        .hover(move |s| s.bg(p.hover))
-        .child(div().text_xs().text_color(p.muted).whitespace_nowrap().child(when))
-        .child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().child(what))
+/// One line of the timeline: when, a dot on the rail, what, and who.
+fn moment(id: impl Into<ElementId>, when: String, what: String, who: String, scene: bool, p: Palette) -> Stateful<Div> {
+    let dot = div().size(px(7.)).rounded_full().border_1().border_color(if scene { p.accent } else { p.muted }).bg(if scene { p.editor } else { p.muted });
+    row(id, p)
+        .gap_3()
+        .child(div().flex_none().w(px(150.)).flex().justify_end().text_xs().text_color(p.muted).child(when))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .w(px(9.))
+                .h_full()
+                .items_center()
+                .justify_center()
+                .child(div().absolute().top_0().bottom_0().left(px(4.)).w(px(1.)).bg(p.border))
+                .child(div().relative().child(dot)),
+        )
+        .child(div().flex_none().child(what))
+        .child(div().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(p.muted).child(who))
 }
 
 fn hours(value: f64) -> String {
@@ -40,12 +41,8 @@ fn hours(value: f64) -> String {
 impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs = div().flex().flex_none().items_center().gap_0p5().h(px(30.)).px_1p5().bg(p.panel).border_b_1().border_color(p.border).text_xs();
-        for (tab, label, name) in [
-            (BottomTab::Terminal, "Terminal", IconName::SquareTerminal),
-            (BottomTab::Timeline, "Timeline", IconName::ChartNoAxesGantt),
-            (BottomTab::Travel, "Travel", IconName::Route),
-        ] {
-            tabs = tabs.child(chip(label, self.bottom == tab, p).child(icon(name, p.muted)).child(label).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
+        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Travel, "Travel")] {
+            tabs = tabs.child(chip(label, self.bottom == tab, p).child(label).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
         let body = match self.bottom {
             BottomTab::Terminal => match &self.terminal {
@@ -60,47 +57,54 @@ impl Ned {
 
     fn timeline(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let cal = ned_core::time::Calendar::of(&self.world);
-        let scenes = &self.world.scenes;
+        let names = |people: &[Id], place: Option<Id>| {
+            let people: Vec<_> = people.iter().map(|&id| self.world.note(id).title.as_str()).collect();
+            let mut text = people.join(", ");
+            if let Some(place) = place {
+                if !text.is_empty() {
+                    text.push_str("  ·  ");
+                }
+                text.push_str(&self.world.note(place).title);
+            }
+            text
+        };
 
-        // World time: when it happened.
-        let mut happened: Vec<(i64, String, String, Id, Hsla)> = Vec::new();
-        for event in &self.world.events {
-            let at = cal.parse(&event.date).map_or(0, |d| cal.ordinal(d) * 1440);
-            happened.push((at, event.date.clone(), event.text.clone(), event.note, p.red));
-        }
-        for scene in scenes {
+        // (sort key, when, what, who, is a scene, note to open)
+        let mut lines: Vec<(i64, String, String, String, bool, Id)> = Vec::new();
+        for scene in &self.world.scenes {
             let Some(chapter) = scene.chapter else { continue };
             let clock = ned_core::time::clock(&scene.time).unwrap_or(0.0);
             let at = cal.parse(&scene.date).map_or(0, |d| cal.ordinal(d) * 1440 + (clock * 60.0) as i64);
-            happened.push((at, format!("{} {}", scene.date, scene.time), scene.name.clone(), chapter, p.accent));
+            let when = if self.told { self.world.note(chapter).title.clone() } else { format!("{}  {}", scene.date, scene.time) };
+            let mut who = names(&scene.people, scene.place);
+            if self.told {
+                who = format!("{}  ·  {who}", scene.date);
+            }
+            lines.push((at, when, scene.name.clone(), who, true, chapter));
         }
-        happened.sort_by_key(|h| h.0);
+        if self.told {
+            // Chapters are in file order, and scenes in the order of their table.
+            lines.sort_by_key(|l| self.world.note(l.5).path.clone());
+        } else {
+            for event in &self.world.events {
+                let at = cal.parse(&event.date).map_or(0, |d| cal.ordinal(d) * 1440);
+                lines.push((at, event.date.clone(), event.text.clone(), names(&event.who, event.place), false, event.note));
+            }
+            lines.sort_by_key(|l| l.0);
+        }
 
-        let mut world_line = div().id("world-time").flex().flex_1().min_w_0().gap_2().overflow_x_scroll();
-        for (i, (_, when, what, note, color)) in happened.into_iter().enumerate() {
-            world_line = world_line.child(mark(("happened", i), when, what, color, p).on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))));
+        let mut order = div().flex().flex_none().gap_0p5().px_2().py_1().text_xs();
+        for (told, label) in [(false, "World time"), (true, "Reading order")] {
+            order = order.child(chip(label, self.told == told, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                this.told = told;
+                cx.notify();
+            })));
         }
-        let mut reading = div().id("reading-order").flex().flex_1().min_w_0().gap_2().overflow_x_scroll();
-        // Chapters are in file order, and scenes in the order of their table.
-        let mut ordered: Vec<_> = scenes.iter().filter_map(|s| s.chapter.map(|c| (c, s))).collect();
-        ordered.sort_by_key(|(c, _)| self.world.note(*c).path.clone());
-        for (i, (chapter, scene)) in ordered.into_iter().enumerate() {
-            let title = self.world.note(chapter).title.clone();
-            reading = reading.child(mark(("told", i), title, scene.name.clone(), p.green, p).on_click(cx.listener(move |this, _, _, cx| this.open(chapter, cx))));
+        let mut list = div().id("moments").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().px_2().pb_2();
+        for (i, (_, when, what, who, scene, note)) in lines.into_iter().enumerate() {
+            list = list.child(moment(("moment", i), when, what, who, scene, p).on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))));
         }
-        let labelled = |title: &'static str, marks: Stateful<Div>| {
-            div().flex().flex_none().items_center().gap_2().child(div().flex_none().w(px(96.)).text_xs().text_color(p.muted).child(title)).child(marks)
-        };
-        div()
-            .id("timeline")
-            .size_full()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .p_3()
-            .overflow_y_scroll()
-            .child(labelled("World time", world_line))
-            .child(labelled("Reading order", reading))
+        div().size_full().flex().flex_col().child(order).child(list)
     }
 
     /// The place that travel starts from: the chosen one, or the open note.

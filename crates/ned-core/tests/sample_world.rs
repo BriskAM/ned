@@ -98,3 +98,26 @@ fn writing_tags_changes_one_line() {
     assert_eq!(with_tags("# A\n\n- Born: \n- Tags: \n", &tags(&["red"])), "# A\n\n- Born: \n- Tags: red\n");
     assert_eq!(with_tags("# A\n\nText.\n", &tags(&["red"])), "# A\n\n- Tags: red\n\nText.\n");
 }
+
+#[test]
+fn rename_repairs_links() {
+    let dir = std::env::temp_dir().join(format!("ned-rename-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("places")).unwrap();
+    std::fs::write(dir.join("places/Old Mill.md"), "# Old Mill\n\nQuiet.\n").unwrap();
+    std::fs::write(dir.join("places/Town.md"), "# Town\n\n[[Old Mill]], [[places/Old Mill|the mill]], [[old mill#Loft]].\nOld Mill is far.\n").unwrap();
+    std::fs::write(dir.join("places/map.svg"), "<svg><g id=\"Old Mill\"/></svg>").unwrap();
+    let w = World::open(&dir).unwrap();
+    let id = w.find("Old Mill").unwrap();
+    assert!(w.plan_rename(id, "Town").is_err());
+    assert!(w.plan_rename(id, "a/b").is_err());
+    let plan = w.plan_rename(id, "New Mill").unwrap();
+    assert!(dir.join("places/Old Mill.md").exists(), "a plan changes nothing");
+    assert_eq!(plan.plain.len(), 1);
+    plan.apply().unwrap();
+    let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap();
+    assert_eq!(read("places/New Mill.md"), "# New Mill\n\nQuiet.\n");
+    assert_eq!(read("places/Town.md"), "# Town\n\n[[New Mill]], [[places/New Mill|the mill]], [[New Mill#Loft]].\nOld Mill is far.\n");
+    assert!(read("places/map.svg").contains("id=\"New Mill\""));
+    std::fs::remove_dir_all(dir).unwrap();
+}

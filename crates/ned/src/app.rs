@@ -89,6 +89,10 @@ pub struct Ned {
     pub closed_sections: HashSet<String>,
     /// The note whose tag choices are open.
     pub tag_menu: Option<Id>,
+    /// The menu with the grouping and tag filter of the tree.
+    pub filter_menu: bool,
+    /// The timeline shows reading order, not world time.
+    pub told: bool,
     pub show_left: bool,
     pub show_right: bool,
     pub show_bottom: bool,
@@ -152,6 +156,8 @@ impl Ned {
             group_by: GroupBy::Kind,
             closed_sections: HashSet::new(),
             tag_menu: None,
+            filter_menu: false,
+            told: false,
             show_left: true,
             show_right: true,
             show_bottom: true,

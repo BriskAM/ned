@@ -1,6 +1,6 @@
 //! The panes with their tabs, path line and reading view.
 
-use super::{chip, icon, kind_icon};
+use super::{chip, icon, icon_button, kind_icon, menu, menu_row};
 use crate::OpenNote;
 use crate::app::{Ned, Tab};
 use crate::theme::Palette;
@@ -167,7 +167,25 @@ impl Ned {
             .bg(p.editor)
             .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.focus_pane(index, cx)))
             .child(tabs)
-            .children(crumb.map(|c| div().flex_none().px_3().py_1().text_xs().text_color(p.muted).border_b_1().border_color(p.border).child(c)))
+            .children(crumb.map(|c| {
+                let tags = match pane.tab() {
+                    Some(Tab::Note(path)) => self.world.find_path(path).map(|id| self.tag_bar(index, id, p, cx)),
+                    _ => None,
+                };
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(28.))
+                    .pl_3()
+                    .pr_1p5()
+                    .text_xs()
+                    .text_color(p.muted)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(c))
+                    .children(tags)
+            }))
             .child(div().flex_1().min_h_0().child(body))
     }
 
@@ -201,67 +219,72 @@ impl Ned {
         page
     }
 
-    /// The tags of a note and the people of a place, above its text.
-    fn facts_strip(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Div {
+    /// The tags of a note, at the end of its path line.
+    fn tag_bar(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Div {
         let note = self.world.note(id);
-        let mut tags = div().flex().flex_wrap().items_center().gap_1();
+        let mut bar = div().relative().flex().flex_none().items_center().gap_0p5();
         for (i, tag) in note.tags.iter().enumerate() {
             let colour = p.named(self.world.tag_colour(tag));
             let tag = tag.clone();
-            tags = tags.child(
+            bar = bar.child(
                 chip(("note-tag", pane * 1000 + i), false, p)
-                    .text_color(p.text)
-                    .bg(colour.opacity(0.18))
-                    .child(div().size(px(7.)).rounded_full().bg(colour))
+                    .px_1p5()
+                    .child(div().size(px(6.)).rounded_full().bg(colour))
                     .child(tag.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
         }
-        let open = self.tag_menu == Some(id);
-        tags = tags.child(chip(("add-tag", pane), open, p).child(icon(IconName::Tag, p.muted)).child(if note.tags.is_empty() { "Tag" } else { "" }).on_click(cx.listener(move |this, _, _, cx| {
+        let open = self.tag_menu == Some(id) && self.focused == pane;
+        bar = bar.child(icon_button(("add-tag", pane), IconName::Tag, open, p).on_click(cx.listener(move |this, _, _, cx| {
             this.tag_menu = if this.tag_menu == Some(id) { None } else { Some(id) };
             cx.notify();
         })));
-        let mut strip = div().flex().flex_none().flex_col().gap_1().px_8().pt_3().text_xs().child(tags);
-        if open {
-            let mut choices: Vec<String> = self.world.tag_colours.iter().map(|t| t.0.clone()).collect();
-            choices.extend(self.world.all_tags().into_iter().map(|t| t.0));
-            choices.extend(["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"].map(String::from));
-            let mut seen = std::collections::HashSet::new();
-            choices.retain(|t| seen.insert(t.clone()));
-            let mut row = div().flex().flex_wrap().gap_0p5();
-            for (i, tag) in choices.into_iter().enumerate() {
-                let on = note.tags.contains(&tag);
-                let colour = p.named(self.world.tag_colour(&tag));
-                row = row.child(
-                    chip(("choose-tag", pane * 1000 + i), on, p)
-                        .child(div().size(px(7.)).rounded_full().bg(colour))
-                        .child(tag.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_tag(id, &tag, cx))),
-                );
-            }
-            strip = strip.child(row);
+        if !open {
+            return bar;
         }
+        let mut choices: Vec<String> = self.world.tag_colours.iter().map(|t| t.0.clone()).collect();
+        choices.extend(self.world.all_tags().into_iter().map(|t| t.0));
+        choices.extend(["red", "orange", "yellow", "green", "blue", "purple"].map(String::from));
+        let mut seen = std::collections::HashSet::new();
+        choices.retain(|t| seen.insert(t.clone()));
+        let mut list = menu(p).top(px(24.)).right(px(0.)).text_color(p.text);
+        for (i, tag) in choices.into_iter().enumerate() {
+            let on = note.tags.contains(&tag);
+            let colour = p.named(self.world.tag_colour(&tag));
+            list = list.child(
+                menu_row(("choose-tag", pane * 1000 + i), on, p)
+                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(tag.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_tag(id, &tag, cx))),
+            );
+        }
+        // Drawn late, so the text of the note does not cover it.
+        bar.child(deferred(list.on_mouse_down_out(cx.listener(|this, _, _, cx| {
+            this.tag_menu = None;
+            cx.notify();
+        }))))
+    }
+
+    /// The people of a place, as one line of names.
+    fn people_line(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Option<Div> {
         let residents = self.world.residents(id);
-        if !residents.is_empty() {
-            let mut row = div().flex().flex_wrap().items_center().gap_1().child(div().text_color(p.muted).child("People here"));
-            for (i, r) in residents.into_iter().enumerate() {
-                let person = r.person;
-                let at = if r.at == id { String::new() } else { format!(" · {}", self.world.note(r.at).title) };
-                row = row.child(
-                    chip(("resident", pane * 100_000 + i), false, p)
-                        .text_color(p.text)
-                        .border_1()
-                        .border_color(p.border)
-                        .child(icon(IconName::User, p.accent))
-                        .child(self.world.note(person).title.clone())
-                        .child(div().text_color(p.muted).child(format!("{}{at}", r.how)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open(person, cx))),
-                );
-            }
-            strip = strip.child(row);
+        if residents.is_empty() {
+            return None;
         }
-        strip
+        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_3().text_xs().child(div().text_color(p.muted).child("People here"));
+        for (i, r) in residents.into_iter().enumerate() {
+            let person = r.person;
+            line = line.child(
+                div()
+                    .id(("resident", pane * 100_000 + i))
+                    .cursor_pointer()
+                    .text_color(p.accent)
+                    .hover(|s| s.underline())
+                    .child(self.world.note(person).title.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(person, cx))),
+            );
+        }
+        Some(line)
     }
 
     fn reading_view(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -303,7 +326,7 @@ impl Ned {
             .max_w(px(780.))
             .flex()
             .flex_col()
-            .child(self.facts_strip(pane, id, p, cx))
+            .children(self.people_line(pane, id, p, cx))
             .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(15.)).line_height(relative(1.7)).child(view));
         div().size_full().flex().justify_center().child(column)
     }

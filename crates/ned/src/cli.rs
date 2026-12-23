@@ -20,14 +20,16 @@ ned who <place>                     who lives, lodges or works there
 ned tags                            tags, colours and counts
 ned tag <note> +red -blue           change the tags of a note
 ned new <kind> <name>               make a note from a template
+ned rename <note> <new name>        rename, and repair every link [--dry-run]
+ned context <note>                  all facts of one note, for an agent
 ned init <folder>                   make an empty world
 ned formats                         the file formats, for AGENTS.md
 
 Options for all commands: --world <folder>, --json
-Only tag, new and init write files.";
+Only tag, rename, new and init write files.";
 
 pub fn is_command(first: Option<&str>) -> bool {
-    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "init" | "formats" | "help" | "--help" | "-h"))
+    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "rename" | "context" | "init" | "formats" | "help" | "--help" | "-h"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -43,7 +45,7 @@ pub fn run(args: &[String]) -> i32 {
 fn command(args: &[String]) -> Result<i32, String> {
     let mut words = Vec::new();
     let (mut root, mut by, mut month, mut as_json) = (None, Vec::new(), None, false);
-    let (mut kind, mut tag, mut group) = (None, None, None);
+    let (mut kind, mut tag, mut group, mut dry) = (None, None, None, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -52,6 +54,7 @@ fn command(args: &[String]) -> Result<i32, String> {
             "--by" => by = value()?.split(',').map(str::to_string).collect(),
             "--month" => month = Some(value()?),
             "--json" => as_json = true,
+            "--dry-run" => dry = true,
             "--kind" => kind = Some(value()?),
             "--tag" => tag = Some(value()?.to_lowercase()),
             "--group" => group = Some(value()?),
@@ -217,6 +220,43 @@ fn command(args: &[String]) -> Result<i32, String> {
                     }
                 }
             }
+            Ok(0)
+        }
+        "rename" => {
+            let id = find(1)?;
+            let name = words.get(2..).map(|w| w.join(" ")).filter(|n| !n.is_empty()).ok_or("a new name is missing")?;
+            let plan = world.plan_rename(id, &name).map_err(|e| format!("{e:#}"))?;
+            println!("{} {} → {}", if dry { "would rename" } else { "rename" }, plan.from.display(), plan.to.display());
+            for (path, _) in &plan.writes {
+                println!("{} {}", if dry { "would change" } else { "change" }, path.display());
+            }
+            for (path, line) in &plan.plain {
+                println!("check by hand {}:{line}", path.display());
+            }
+            if !dry {
+                plan.apply().map_err(|e| format!("{e:#}"))?;
+            }
+            Ok(0)
+        }
+        "context" => {
+            let id = find(1)?;
+            let note = world.note(id);
+            let edges = |list: &[ned_core::Edge]| list.iter().map(|e| json!({"note": title(e.to), "as": e.label})).collect::<Vec<_>>();
+            let value = json!({
+                "name": note.title,
+                "kind": note.kind.title(),
+                "file": note.path,
+                "other_names": note.aliases,
+                "tags": note.tags,
+                "facts": note.parsed.fields.iter().map(|f| json!({"key": f.key, "value": ned_core::md::plain(&f.value), "line": f.line})).collect::<Vec<_>>(),
+                "headings": note.parsed.headings.iter().map(|h| json!({"text": h.text, "line": h.line})).collect::<Vec<_>>(),
+                "links_out": edges(world.links_from(id)),
+                "links_in": edges(world.links_to(id)),
+                "people_here": world.residents(id).iter().map(|r| json!({"person": title(r.person), "how": r.how, "at": title(r.at)})).collect::<Vec<_>>(),
+                "seen_in": world.seen_in(id).iter().map(|&c| title(c)).collect::<Vec<_>>(),
+                "checks": world.checks.iter().filter(|c| c.note == id).map(|c| &c.detail).collect::<Vec<_>>(),
+            });
+            println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
             Ok(0)
         }
         "new" => {
