@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -12,7 +12,12 @@ use ned_core::{GroupBy, Id, Kind, View, World, git};
 use notify::Watcher as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Files that stay unchanged this long get a checkpoint.
+const QUIET: Duration = Duration::from_secs(15);
+/// And while they keep changing, one comes at least this often.
+const LONGEST: Duration = Duration::from_secs(120);
 
 #[derive(Clone, PartialEq)]
 pub enum Tab {
@@ -22,6 +27,13 @@ pub enum Tab {
     File(PathBuf),
     /// The word changes of one file since a commit.
     Diff { path: PathBuf, rev: String, text: String },
+}
+
+/// One line of the search box.
+#[derive(Clone)]
+pub enum Hit {
+    Note(Id),
+    File(PathBuf),
 }
 
 #[derive(Default)]
@@ -82,6 +94,8 @@ pub struct GitData {
     pub log: Vec<git::Commit>,
     pub file_log: Vec<git::Commit>,
     pub file_diff: String,
+    pub checkpoints: Vec<git::Commit>,
+    pub file_checkpoints: Vec<git::Commit>,
     pub error: Option<String>,
 }
 
@@ -143,9 +157,15 @@ pub struct Ned {
     pub ui_scale: f32,
     /// The list of templates for a new note.
     pub new_menu: bool,
-    /// The template of the note that is being named.
-    pub naming: Option<String>,
+    /// What the name box is for, when it is open.
+    pub naming: Option<crate::files_ops::Naming>,
     pub name_input: Entity<InputState>,
+    /// The file whose right click menu is open, and where.
+    pub row_menu: Option<(PathBuf, Point<Pixels>)>,
+    pub notice: Option<SharedString>,
+    pub _notice: Task<()>,
+    /// The files of the folder that are not notes, for search.
+    pub found_files: Vec<PathBuf>,
     /// Where each tab bar is scrolled to.
     pub tab_scroll: [ScrollHandle; 2],
     /// The left panel shows the folder, not the world.
@@ -192,14 +212,14 @@ impl Ned {
             eprintln!("ned: {error:#}");
             std::process::exit(2);
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, #tag"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, f file, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
-        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name. Enter makes it."));
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let subscriptions = vec![
             cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
-                    this.create_named(window, cx);
+                    this.accept_name(window, cx);
                 }
             }),
             cx.subscribe_in(&note_input, window, |this, _, event, window, cx| {
@@ -277,6 +297,10 @@ impl Ned {
             new_menu: false,
             naming: None,
             name_input,
+            row_menu: None,
+            notice: None,
+            _notice: Task::ready(()),
+            found_files: Vec::new(),
             tab_scroll: Default::default(),
             show_files: false,
             open_dirs: HashSet::new(),
@@ -297,6 +321,7 @@ impl Ned {
             ratios: Default::default(),
             playing: None,
         };
+        crate::settings::set_recent(&this.world.root);
         this.watch(cx);
         let first = this
             .world
@@ -365,25 +390,38 @@ impl Ned {
         cx.notify();
     }
 
-    /// Makes a note from the chosen template, and opens it to write in.
-    fn create_named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(template) = self.naming.clone() else { return };
+    /// Enter in the name box: a new note from a template, or a new name.
+    fn accept_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::files_ops::Naming;
+        let Some(naming) = self.naming.clone() else { return };
         let name = self.name_input.read(cx).value().to_string();
-        match ned_core::templates::create(&self.world.root, &template, &name) {
-            Ok(path) => {
-                self.naming = None;
-                self.name_input.update(cx, |input, cx| input.set_value("", window, cx));
+        let done = match &naming {
+            // Unsaved text is settled first, because a rename rewrites links.
+            Naming::Rename(path) if !self.unsaved().is_empty() => {
+                let path = path.clone();
+                self.settle(self.unsaved(), window, cx, move |this, _, cx| {
+                    if let Err(error) = this.rename(&path, &name, cx) {
+                        this.say(error, cx);
+                    }
+                });
+                Ok(())
+            }
+            Naming::Rename(path) => self.rename(path, &name, cx),
+            Naming::New(template) => ned_core::templates::create(&self.world.root, template, &name).map(|path| {
                 self.set_view(ned_core::View::default(), cx);
                 self.listing.borrow_mut().clear();
                 let path = path.canonicalize().unwrap_or(path);
                 self.source.insert(path.clone());
                 self.open_path(path, false, cx);
+            }),
+        };
+        match done {
+            Ok(()) => {
+                self.naming = None;
+                self.name_input.update(cx, |input, cx| input.set_value("", window, cx));
+                self.focus.focus(window, cx);
             }
-            Err(error) => {
-                self.git.error = Some(error);
-                self.show_right = true;
-                self.right_mode = RightMode::Git;
-            }
+            Err(error) => self.say(error, cx),
         }
         cx.notify();
     }
@@ -584,6 +622,7 @@ impl Ned {
 
     pub fn open_search(&mut self, prefix: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.find_files();
         self.selected = 0;
         let prefix = prefix.to_string();
         self.search.update(cx, |input, cx| {
@@ -601,8 +640,62 @@ impl Ned {
         cx.notify();
     }
 
+    /// Lists the files that are not notes, for the search box.
+    fn find_files(&mut self) {
+        let mut folders = vec![self.world.root.clone()];
+        let notes: HashSet<&Path> = self.world.notes.iter().map(|n| n.path.as_path()).collect();
+        let mut found = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if crate::ui::files::hidden(&entry.file_name().to_string_lossy()) {
+                    continue;
+                }
+                let path = entry.path();
+                if kind.is_dir() {
+                    folders.push(path);
+                } else if !notes.contains(path.as_path()) {
+                    found.push(path);
+                }
+            }
+            if found.len() > 20_000 {
+                break;
+            }
+        }
+        found.sort();
+        self.found_files = found;
+    }
+
+    /// Notes, then other files, that match the search text. `f ` keeps files.
+    pub fn search_results(&self, cx: &App) -> Vec<Hit> {
+        let value = self.search.read(cx).value();
+        let typed = value.trim_start().to_lowercase();
+        let only_files = typed.strip_prefix("f ");
+        let mut notes = if only_files.is_some() { Vec::new() } else { self.note_hits(cx) };
+        let query = only_files.unwrap_or(&typed).trim();
+        // A kind letter or a tag asks for notes only.
+        let for_notes = only_files.is_none() && (query.is_empty() || query.contains('#') || ["c ", "l ", "e ", "o ", "p "].iter().any(|k| query.starts_with(k)));
+        let mut files: Vec<(u8, &PathBuf)> = Vec::new();
+        if !for_notes {
+            files = self
+                .found_files
+                .iter()
+                .filter_map(|path| {
+                    let name = path.file_name()?.to_string_lossy().to_lowercase();
+                    let inside = path.strip_prefix(&self.world.root).unwrap_or(path).to_string_lossy().to_lowercase();
+                    let rank = if name.starts_with(query) { 0 } else if name.contains(query) { 1 } else if inside.contains(query) { 2 } else { return None };
+                    Some((rank, path))
+                })
+                .collect();
+            files.sort();
+        }
+        notes.truncate(14 - files.len().min(4));
+        let room = 14 - notes.len();
+        notes.into_iter().map(Hit::Note).chain(files.into_iter().take(room).map(|f| Hit::File(f.1.clone()))).collect()
+    }
+
     /// Notes that match the search text, best first.
-    pub fn search_results(&self, cx: &App) -> Vec<Id> {
+    fn note_hits(&self, cx: &App) -> Vec<Id> {
         let value = self.search.read(cx).value();
         let mut query = value.trim_start().to_lowercase();
         let mut kind = None;
@@ -646,12 +739,12 @@ impl Ned {
             return;
         }
         let results = self.search_results(cx);
-        if let Some(&id) = results.get(self.selected) {
+        if let Some(hit) = results.get(self.selected).cloned() {
             self.close_search(window, cx);
-            if split {
-                self.open_popup(id, cx);
-            } else {
-                self.open(id, cx);
+            match hit {
+                Hit::Note(id) if split => self.open_popup(id, cx),
+                Hit::Note(id) => self.open(id, cx),
+                Hit::File(path) => self.open_path(path, split, cx),
             }
         }
     }
@@ -670,7 +763,12 @@ impl Ned {
                 let inside = p.strip_prefix(&root).unwrap_or(p);
                 let mut parts = inside.components().map(|c| c.as_os_str().to_string_lossy());
                 match parts.next().as_deref() {
-                    Some(".git") => matches!(parts.next().as_deref(), Some("refs" | "HEAD")),
+                    Some(".git") => match parts.next().as_deref() {
+                        Some("HEAD") => true,
+                        // ned's own checkpoints are not news.
+                        Some("refs") => parts.next().as_deref() != Some("checkpoints"),
+                        _ => false,
+                    },
                     _ => !inside.components().any(|c| crate::ui::files::hidden(&c.as_os_str().to_string_lossy())),
                 }
             };
@@ -687,9 +785,22 @@ impl Ned {
         }
         self._watcher = Some(watcher);
         self._reload = cx.spawn(async move |this, cx| {
+            // When the files last changed, and since when they are not kept.
+            // One checkpoint at the start keeps what was there.
+            let mut waiting: Option<(Instant, Instant)> = Some((Instant::now(), Instant::now()));
             loop {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
+                if waiting.is_some_and(|(last, first)| last.elapsed() > QUIET || first.elapsed() > LONGEST) {
+                    waiting = None;
+                    let Ok(root) = this.read_with(cx, |this, _| this.world.root.clone()) else { return };
+                    // Picture runs leave the repository alone.
+                    if !cfg!(feature = "shot") || std::env::var_os("NED_EDIT").is_some() {
+                        let _ = cx.background_spawn(async move { git::snapshot(&root) }).await;
+                        let _ = this.update(cx, |this, cx| this.refresh_git(cx));
+                    }
+                }
                 let Ok(mut notes) = rx.try_recv() else { continue };
+                waiting = Some((Instant::now(), waiting.map_or_else(Instant::now, |w| w.1)));
                 while let Ok(more) = rx.try_recv() {
                     notes |= more;
                 }
@@ -740,8 +851,10 @@ impl Ned {
                         Err(error) => data.error = Some(error.to_string()),
                     }
                     data.log = git::log(&root, None).unwrap_or_default();
+                    data.checkpoints = git::checkpoints(&root).into_iter().take(20).collect();
                     if let Some(file) = file {
                         data.file_log = git::log(&root, Some(&file)).unwrap_or_default();
+                        data.file_checkpoints = git::file_checkpoints(&root, &file);
                         data.file_diff = git::word_diff(&root, "HEAD", &file).unwrap_or_default();
                     }
                     data
@@ -757,6 +870,7 @@ impl Ned {
     pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.commit_message.read(cx).value().trim().to_string();
         if message.is_empty() {
+            self.checkpoint("Checkpoint", cx);
             return;
         }
         match git::commit_all(&self.world.root, &message) {
@@ -925,6 +1039,7 @@ impl Ned {
                     this.panes = vec![Pane::default()];
                     this.focused = 0;
                     this.watch(cx);
+                    crate::settings::set_recent(&this.world.root);
                     if let Some(id) = this.world.notes.first().map(|n| n.id) {
                         this.open(id, cx);
                     }
@@ -943,10 +1058,11 @@ impl Ned {
         .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
             if this.search_open {
                 this.close_search(window, cx)
-            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
+            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
                 this.noting = None;
                 this.naming = None;
                 this.new_menu = false;
+                this.row_menu = None;
                 this.view_menu = None;
                 this.tag_menu = None;
                 this.filter_menu = false;
@@ -1008,6 +1124,9 @@ impl Ned {
             if let Some(path) = this.front_path() {
                 this.save(&path, false, cx);
             }
+        }))
+        .on_action(cx.listener(|this, _: &Checkpoint, _, cx| {
+            this.checkpoint("Checkpoint", cx);
         }))
         .on_action(cx.listener(|this, _: &ToggleSource, _, cx| {
             if let Some(path) = this.front_path().filter(|p| p.extension().is_some_and(|e| e == "md")) {

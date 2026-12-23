@@ -8,6 +8,7 @@ use std::path::PathBuf;
 const USAGE: &str = "\
 ned [folder]                        open a world
 ned check [--all]                   problems; --all adds what each alternate breaks
+ned checkpoint [message]            commit all changes
 ned travel <from> <to>              fastest trip [--by walk,boat] [--month Frost]
 ned export <folder>                 write an alternate or a reader view as plain files
 ned new <kind> <name>               make a note from a template
@@ -20,7 +21,7 @@ ned formats                         the structure page, for AGENTS.md
 Options: --world <folder>, --json, --alt <name>, --as-of <chapter>";
 
 pub fn is_command(first: Option<&str>) -> bool {
-    matches!(first, Some("check" | "travel" | "export" | "new" | "rename" | "tag" | "alt" | "init" | "formats" | "help" | "--help" | "-h"))
+    matches!(first, Some("check" | "checkpoint" | "travel" | "export" | "new" | "rename" | "tag" | "alt" | "init" | "formats" | "help" | "--help" | "-h"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -75,6 +76,12 @@ fn command(args: &[String]) -> Result<i32, String> {
     let root = root.unwrap_or_else(|| PathBuf::from("."));
     if matches!(command, "tag" | "rename" | "new") && !view.is_full_canon() {
         return Err(format!("{command} changes canon files. Run it without --alt and --as-of."));
+    }
+    if command == "checkpoint" {
+        let message = if words.len() > 1 { words[1..].join(" ") } else { "Checkpoint".to_string() };
+        let done = ned_core::git::quick_commit(&root, &message).map_err(|e| e.to_string())?;
+        println!("{}", if done { "Committed all changes." } else { "Nothing to commit." });
+        return Ok(0);
     }
     let world = World::open_view(&root, &view).map_err(|e| format!("{e:#}"))?;
     let title = |id: Id| world.note(id).title.clone();

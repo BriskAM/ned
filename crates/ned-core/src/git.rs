@@ -106,3 +106,95 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<()> {
     run(dir, &["commit", "-m", message, "--", "."])?;
     Ok(())
 }
+
+/// Commits everything that changed. `false` when there was nothing to commit.
+pub fn quick_commit(dir: &Path, message: &str) -> Result<bool> {
+    if run(dir, &["status", "--porcelain", "--", "."])?.trim().is_empty() {
+        return Ok(false);
+    }
+    commit_all(dir, message)?;
+    Ok(true)
+}
+
+/// Automatic checkpoints live here, apart from branches and tags. A normal push
+/// does not send them.
+const CHECKPOINTS: &str = "refs/checkpoints/";
+const MOST_CHECKPOINTS: usize = 100;
+
+fn run_with_index(dir: &Path, index: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git").arg("-C").arg(dir).env("GIT_INDEX_FILE", index).args(args).output()?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Keeps the files as they are now, without touching your branch or your
+/// staged changes. `false` when git already holds this state.
+pub fn snapshot(dir: &Path) -> Result<bool> {
+    let git_dir = std::path::PathBuf::from(run(dir, &["rev-parse", "--absolute-git-dir"])?.trim());
+    let index = git_dir.join("checkpoint-index");
+    // A copy of your index, so that git does not read every file again.
+    if git_dir.join("index").exists() {
+        std::fs::copy(git_dir.join("index"), &index)?;
+    }
+    run_with_index(dir, &index, &["add", "-A", "--", "."])?;
+    let tree = run_with_index(dir, &index, &["write-tree"])?.trim().to_string();
+    let last = checkpoints(dir).first().map(|c| format!("{}^{{tree}}", c.hash));
+    for held in last.into_iter().chain(["HEAD^{tree}".to_string()]) {
+        if run(dir, &["rev-parse", &held]).is_ok_and(|t| t.trim() == tree) {
+            return Ok(false);
+        }
+    }
+    let commit = run(dir, &["commit-tree", &tree, "-m", "Automatic checkpoint"])?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    run(dir, &["update-ref", &format!("{CHECKPOINTS}{now:024}"), commit.trim()])?;
+    let refs = run(dir, &["for-each-ref", "--sort=-refname", "--format=%(refname)", CHECKPOINTS])?;
+    for old in refs.lines().skip(MOST_CHECKPOINTS) {
+        run(dir, &["update-ref", "-d", old])?;
+    }
+    Ok(true)
+}
+
+/// The automatic checkpoints, newest first.
+pub fn checkpoints(dir: &Path) -> Vec<Commit> {
+    let format = "--format=%(objectname:short)%09%(committerdate:relative)";
+    run(dir, &["for-each-ref", "--sort=-refname", format, CHECKPOINTS])
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(hash, when)| Commit { hash: hash.into(), when: when.into(), subject: "Checkpoint".into() })
+        .collect()
+}
+
+/// The checkpoints that hold a different text of one file.
+pub fn file_checkpoints(dir: &Path, path: &Path) -> Vec<Commit> {
+    let Ok(relative) = path.strip_prefix(dir) else { return Vec::new() };
+    let relative = relative.to_string_lossy();
+    let mut seen = String::new();
+    checkpoints(dir)
+        .into_iter()
+        .filter(|c| {
+            let Ok(blob) = run(dir, &["rev-parse", &format!("{}:./{relative}", c.hash)]) else { return false };
+            let new = blob != seen;
+            seen = blob;
+            new
+        })
+        .take(20)
+        .collect()
+}
+
+/// Puts one file back as it was. The present state is kept first.
+pub fn restore_file(dir: &Path, rev: &str, path: &Path) -> Result<()> {
+    snapshot(dir)?;
+    run(dir, &["restore", &format!("--source={rev}"), "--worktree", "--", &path.to_string_lossy()])?;
+    Ok(())
+}
+
+/// Puts every file that git follows back as it was. The present state is kept
+/// first, so this can be undone.
+pub fn restore_all(dir: &Path, rev: &str) -> Result<()> {
+    snapshot(dir)?;
+    run(dir, &["restore", &format!("--source={rev}"), "--worktree", "--", "."])?;
+    Ok(())
+}

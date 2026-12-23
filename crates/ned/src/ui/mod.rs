@@ -198,6 +198,39 @@ impl Ned {
             .child(list)
     }
 
+    /// The right click menu of a file in the tree.
+    fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let choice = |n: usize, label: &'static str| menu_row(("row-choice", n), false, p).child(label);
+        let (renamed, deleted, shown) = (path.clone(), path.clone(), path);
+        let list = menu(p)
+            .left(at.x)
+            .top(at.y)
+            .child(choice(0, "Rename…").on_click(cx.listener(move |this, _, window, cx| {
+                this.row_menu = None;
+                this.start_rename(renamed.clone(), window, cx);
+            })))
+            .child(choice(1, "Move to Trash…").on_click(cx.listener(move |this, _, window, cx| {
+                this.row_menu = None;
+                this.ask_delete(deleted.clone(), window, cx);
+                cx.notify();
+            })))
+            .child(choice(2, "Show in Finder").on_click(cx.listener(move |this, _, _, cx| {
+                this.row_menu = None;
+                crate::media::show_in_finder(&shown);
+                cx.notify();
+            })));
+        div()
+            .id("row-shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.row_menu = None;
+                cx.notify();
+            }))
+            .child(list)
+    }
+
     fn status_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filters = [
             (None, IconName::Folders),
@@ -218,6 +251,8 @@ impl Ned {
             })));
         }
         let problems = self.world.checks.len();
+        let notice = self.notice.clone().map(|n| div().pl_3().text_color(p.text).child(n));
+        bar = bar.children(notice);
         bar = bar.child(div().flex_1()).child(
             chip("problems", false, p)
                 .child(icon(IconName::TriangleAlert, if problems > 0 { p.yellow } else { p.muted }))
@@ -267,7 +302,28 @@ impl Ned {
         // For a hit in the text, show the line that has the words.
         let words: Vec<String> = self.search.read(cx).value().to_lowercase().split_whitespace().filter(|w| !w.starts_with('#') && w.len() > 1).map(String::from).collect();
         let words = words.join(" ");
-        for (i, id) in results.into_iter().enumerate() {
+        for (i, hit) in results.into_iter().enumerate() {
+            let id = match hit {
+                crate::app::Hit::Note(id) => id,
+                crate::app::Hit::File(path) => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let folder = path.parent().and_then(|f| f.strip_prefix(&self.world.root).ok()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    list = list.child(
+                        row(("result", i), p)
+                            .h(rems(28./14.))
+                            .when(i == self.selected, |d| d.bg(p.active))
+                            .child(icon(IconName::File, p.muted))
+                            .child(name)
+                            .child(div().flex_1())
+                            .child(div().text_xs().text_color(p.muted).child(folder))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.selected = i;
+                                this.accept_search(false, window, cx);
+                            })),
+                    );
+                    continue;
+                }
+            };
             let note = self.world.note(id);
             let named = note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words));
             let line = (!named).then(|| note.text.lines().find(|l| l.to_lowercase().contains(&words))).flatten();
@@ -374,6 +430,7 @@ impl Render for Ned {
             .child(self.status_bar(p, cx))
             .when_some(self.view_menu, |d, which| d.child(self.view_choices(which, p, cx)))
             .children(self.popup_views(p, cx))
+            .children(self.row_menu.clone().map(|(path, at)| self.row_choices(path, at, p, cx)))
             .when(self.search_open, |d| d.child(self.search_overlay(p, cx)));
         self.actions(root, cx)
     }

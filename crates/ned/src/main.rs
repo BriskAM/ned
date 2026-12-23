@@ -1,4 +1,5 @@
 mod app;
+mod files_ops;
 mod cli;
 mod media;
 mod scaffold;
@@ -13,7 +14,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, NextTab, PrevTab]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, NextTab, PrevTab]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -45,7 +46,7 @@ fn main() {
     if cli::is_command(args.first().map(String::as_str)) {
         std::process::exit(cli::run(&args));
     }
-    let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
+    let root = args.first().map(PathBuf::from).or_else(settings::recent).unwrap_or_else(default_root);
 
     let (ui, _) = settings::load();
     theme::set_scale(ui);
@@ -72,6 +73,7 @@ fn main() {
             KeyBinding::new("cmd-0", ZoomReset, None),
             KeyBinding::new("cmd-s", Save, None),
             KeyBinding::new("cmd-e", ToggleSource, None),
+            KeyBinding::new("cmd-alt-s", Checkpoint, None),
             KeyBinding::new("cmd-+", ZoomIn, None),
             KeyBinding::new("cmd-alt-=", UiZoomIn, None),
             KeyBinding::new("cmd-alt--", UiZoomOut, None),
@@ -84,7 +86,7 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![
-            Menu { name: "ned".into(), items: vec![MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Save", Save), MenuItem::action("Show Source", ToggleSource), MenuItem::action("Quit ned", Quit)], disabled: false },
+            Menu { name: "ned".into(), items: vec![MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Save", Save), MenuItem::action("Checkpoint: Commit All", Checkpoint), MenuItem::action("Show Source", ToggleSource), MenuItem::action("Quit ned", Quit)], disabled: false },
             Menu {
                 name: "View".into(),
                 items: vec![

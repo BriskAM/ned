@@ -35,6 +35,9 @@ pub struct Peek {
 impl Render for Peek {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
+        if self.title.is_empty() {
+            return div().into_any_element();
+        }
         let mut card = div()
             .w(rems(320./14.))
             .p_3()
@@ -52,7 +55,7 @@ impl Render for Peek {
         for line in &self.lines {
             card = card.child(div().text_color(p.muted).child(line.clone()));
         }
-        card
+        card.into_any_element()
     }
 }
 
@@ -150,14 +153,24 @@ impl Ned {
 
         let body = match pane.tab() {
             None => div().size_full().flex().items_center().justify_center().text_color(p.muted).child("⌘K to search the world").into_any_element(),
-            Some(Tab::Diff { text, .. }) => div()
-                .id(("diff", index))
-                .size_full()
-                .overflow_y_scroll()
-                .px_8()
-                .py_4()
-                .child(super::right::diff_text(text, p))
-                .into_any_element(),
+            Some(Tab::Diff { text, path, rev }) => {
+                let (path, rev) = (path.clone(), rev.clone());
+                let restore = chip(("restore", index), false, p)
+                    .flex_none()
+                    .border_1()
+                    .border_color(p.border)
+                    .child("Restore this version")
+                    .on_click(cx.listener(move |this, _, window, cx| this.restore_file(rev.clone(), path.clone(), window, cx)));
+                div()
+                    .id(("diff", index))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .px_8()
+                    .py_4()
+                    .child(div().flex().pb_3().text_xs().child(restore))
+                    .child(super::right::diff_text(text, p))
+                    .into_any_element()
+            }
             Some(Tab::Note(path)) => match self.world.find_path(path) {
                 Some(id) => self.note_body(index, id, p, cx),
                 None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
@@ -427,7 +440,8 @@ impl Ned {
             .link_tooltip(move |url, _, cx| {
                 let card = cards.get(url.as_ref()).cloned().unwrap_or_else(|| {
                     let (title, line) = match url.as_ref() {
-                        u if u.starts_with("fold:") => ("Section", "Click to fold or open it."),
+                        // A fold mark needs no popup: the empty title draws nothing.
+                        u if u.starts_with("fold:") => ("", ""),
                         "ned:missing" => ("Missing", "No note has this name."),
                         u => ("Link", u),
                     };

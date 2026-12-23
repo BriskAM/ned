@@ -170,6 +170,18 @@ impl Ned {
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut body = self.git_error(body, p).child(caption(name, p)).child(div().flex_none().px_2().child(diff_text(&self.git.file_diff, p)));
+        if !self.git.file_checkpoints.is_empty() {
+            body = body.child(caption("Checkpoints of this file", p));
+            for (i, held) in self.git.file_checkpoints.iter().enumerate() {
+                let (path, rev) = (path.clone(), held.hash.clone());
+                body = body.child(
+                    row(("file-checkpoint", i), p)
+                        .child(icon(IconName::RotateCcwClock, p.muted))
+                        .child(div().flex_1().child(held.when.clone()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_diff(path.clone(), rev.clone(), cx))),
+                );
+            }
+        }
         body = body.child(caption("History of this file", p));
         for (i, commit) in self.git.file_log.iter().enumerate() {
             let (path, rev) = (path.clone(), commit.hash.clone());
@@ -215,7 +227,7 @@ impl Ned {
                     .justify_center()
                     .h(rems(26./14.))
                     .child(icon(IconName::Check, p.green))
-                    .child("Commit this world")
+                    .child("Commit all  ⌥⌘S")
                     .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
             )
             .child(caption("History", p));
@@ -226,6 +238,18 @@ impl Ned {
                     .child(div().flex_1().overflow_hidden().child(commit.subject.clone()))
                     .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone())),
             );
+        }
+        if !self.git.checkpoints.is_empty() {
+            body = body.child(caption("Checkpoints. Click to go back", p));
+            for (i, held) in self.git.checkpoints.iter().enumerate() {
+                let (rev, when) = (held.hash.clone(), held.when.clone());
+                body = body.child(
+                    row(("checkpoint", i), p)
+                        .child(icon(IconName::RotateCcwClock, p.muted))
+                        .child(div().flex_1().child(held.when.clone()))
+                        .on_click(cx.listener(move |this, _, window, cx| this.restore_all(rev.clone(), when.clone(), window, cx))),
+                );
+            }
         }
         body = body.child(caption("Branches", p));
         for (i, branch) in status.branches.iter().enumerate() {

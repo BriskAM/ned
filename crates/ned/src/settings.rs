@@ -1,21 +1,37 @@
-//! The two zoom levels, kept between runs. They belong to the reader, so they
-//! are not stored in the world.
+//! What ned keeps between runs: the zoom levels and the last folder. These
+//! belong to you, so they are not stored in the world.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const TEXT: f32 = 15.;
 
-fn file() -> Option<PathBuf> {
-    // Picture runs always start from the same size.
+fn file(name: &str) -> Option<PathBuf> {
+    // Picture runs always start the same way.
     if cfg!(feature = "shot") {
         return None;
     }
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/ned/zoom"))
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/ned").join(name))
+}
+
+fn write(name: &str, text: String) {
+    let Some(file) = file(name) else { return };
+    let _ = file.parent().map(std::fs::create_dir_all);
+    let _ = std::fs::write(file, text);
+}
+
+/// The folder that was open last, if it is still there.
+pub fn recent() -> Option<PathBuf> {
+    let text = std::fs::read_to_string(file("folder")?).ok()?;
+    Some(PathBuf::from(text.trim_end_matches('\n'))).filter(|p| p.is_dir())
+}
+
+pub fn set_recent(folder: &Path) {
+    write("folder", format!("{}\n", folder.display()));
 }
 
 /// The UI scale and the text size.
 pub fn load() -> (f32, f32) {
-    let text = file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let text = file("zoom").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
     let mut values = text.split_whitespace().filter_map(|v| v.parse::<f32>().ok());
     let ui = values.next().unwrap_or(1.).clamp(UI_LEAST, UI_MOST);
     (ui, values.next().unwrap_or(TEXT).clamp(TEXT_LEAST, TEXT_MOST))
@@ -27,7 +43,5 @@ pub const TEXT_LEAST: f32 = 11.;
 pub const TEXT_MOST: f32 = 28.;
 
 pub fn save(ui: f32, text: f32) {
-    let Some(file) = file() else { return };
-    let _ = file.parent().map(std::fs::create_dir_all);
-    let _ = std::fs::write(file, format!("{ui} {text}\n"));
+    write("zoom", format!("{ui} {text}\n"));
 }

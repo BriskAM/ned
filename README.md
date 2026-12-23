@@ -22,6 +22,9 @@ This is an early prototype.
 - Your own calendar: month lengths, leap days, week days and eras, from tables.
 - A `templates/` folder with one standard file for each kind of note and table. The + button makes a note from one.
 - A `guide/` folder that tells an agent how the files are read, if it wants to know.
+- Checkpoints: ⌥⌘S, or `ned checkpoint`, commits everything. ned also keeps the files by itself while they change, apart from your branches, and can put a file or the whole folder back.
+- Rename and delete with a right click. A rename repairs the links, and a delete goes to the Trash.
+- ⌘K searches the names of all files too, and ned opens your last folder.
 - Two zoom levels, one for the text and one for the rest of the window.
 
 ## Run it
@@ -44,6 +47,7 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | ⌘K or ⌘P | Search |
 | ⌘E | Show or hide the Markdown source |
 | ⌘S | Save the file |
+| ⌥⌘S | Checkpoint: commit all changes |
 | ⌘B, ⌘R, ⌘J | Left, right and bottom panel |
 | ⌘\\, ⇧⌘\\ | Split right, split down |
 | ⌘[, ⌘] | Back, forward |

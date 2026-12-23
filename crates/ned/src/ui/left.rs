@@ -201,7 +201,8 @@ impl Ned {
         for (i, name) in ned_core::templates::names(&self.world.root).into_iter().enumerate() {
             list = list.child(menu_row(("template", i), false, p).child(name.clone()).on_click(cx.listener(move |this, _, window, cx| {
                 this.new_menu = false;
-                this.naming = Some(name.clone());
+                this.naming = Some(crate::files_ops::Naming::New(name.clone()));
+                this.name_input.update(cx, |input, cx| input.set_value("", window, cx));
                 this.name_input.update(cx, |input, cx| input.focus(window, cx));
                 cx.notify();
             })));
@@ -239,7 +240,10 @@ impl Ned {
                     .py_1()
                     .border_b_1()
                     .border_color(p.border)
-                    .child(div().text_xs().text_color(p.muted).child(format!("New {}", template.to_lowercase())))
+                    .child(div().text_xs().text_color(p.muted).child(match template {
+                        crate::files_ops::Naming::New(t) => format!("New {}. Enter makes it.", t.to_lowercase()),
+                        crate::files_ops::Naming::Rename(_) => "New name. Enter saves it.".to_string(),
+                    }))
                     .child(Input::new(&self.name_input).appearance(false))
             }))
             .child(div().flex_1().min_h_0().p_1().child(list))
@@ -317,7 +321,12 @@ impl Ned {
         let note = self.world.note(id);
         let expanded = self.expanded.contains(&note.path);
         let path = note.path.clone();
+        let menu_for = (!note.generated && self.world.view.is_full_canon()).then(|| note.path.clone());
         row(("item", i), p)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.row_menu = menu_for.clone().map(|path| (path, event.position));
+                cx.notify();
+            }))
             .pl_3()
             .when(self.current() == Some(id), |d| d.bg(p.active))
             .child(

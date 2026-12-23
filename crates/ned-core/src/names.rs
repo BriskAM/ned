@@ -70,6 +70,7 @@ pub fn find_all(world: &World) -> Vec<Vec<Mention>> {
                     !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
                 })
                 .filter(|m| !note.parsed.links.iter().any(|l| m.start() < l.range.end && l.range.start < m.end()))
+                .filter(|m| !is_field_key(text, m.range()))
                 .map(|m| Mention {
                     range: m.range(),
                     candidates: names[patterns[m.pattern().as_usize()]].clone(),
@@ -80,6 +81,18 @@ pub fn find_all(world: &World) -> Vec<Vec<Mention>> {
             found
         })
         .collect()
+}
+
+/// The label of a fact, as in `| **Home** |` or `- Home:`, is not a name.
+fn is_field_key(text: &str, range: Range<usize>) -> bool {
+    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let before = text[start..range.start].trim_start();
+    let after = &text[range.end..];
+    match before {
+        "| **" | "- **" => after.starts_with("**") || after.starts_with(":**"),
+        "- " => after.starts_with(':'),
+        _ => false,
+    }
 }
 
 /// Orders the candidates of an ambiguous name, and records why.
@@ -116,6 +129,19 @@ fn settle(world: &World, id: Id, mentions: &mut [Mention]) {
         if let Some((winner, reason)) = winner {
             mentions[i].candidates.sort_by_key(|c| *c != winner);
             mentions[i].reason = Some(reason);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fact_labels_are_not_names() {
+        for (text, key) in [("| **Home** | here |", true), ("- **Home:** here", true), ("- Home: here", true), ("They went Home.", false), ("| Home | x |", false)] {
+            let at = text.find("Home").unwrap();
+            assert_eq!(is_field_key(text, at..at + 4), key, "{text}");
         }
     }
 }

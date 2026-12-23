@@ -379,3 +379,39 @@ fn a_note_from_a_template_has_its_kind() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn checkpoints_keep_and_restore_without_touching_the_branch() {
+    use ned_core::git;
+    let dir = std::env::temp_dir().join(format!("ned-checkpoint-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let run = |args: &[&str]| git::run(&dir, args).unwrap();
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "test@example.invalid"]);
+    run(&["config", "user.name", "test"]);
+    let file = dir.join("A.md");
+    std::fs::write(&file, "one\n").unwrap();
+    assert!(git::quick_commit(&dir, "Checkpoint").unwrap());
+    assert!(!git::quick_commit(&dir, "Checkpoint").unwrap(), "nothing changed");
+    assert!(!git::snapshot(&dir).unwrap(), "the branch holds this state");
+
+    std::fs::write(&file, "two\n").unwrap();
+    std::fs::write(dir.join("B.md"), "new\n").unwrap();
+    assert!(git::snapshot(&dir).unwrap());
+    assert!(!git::snapshot(&dir).unwrap());
+    assert_eq!(run(&["log", "--oneline"]).lines().count(), 1);
+    assert!(run(&["diff", "--cached", "--name-only"]).is_empty(), "nothing is staged");
+
+    std::fs::write(&file, "three\n").unwrap();
+    let held = git::file_checkpoints(&dir, &file);
+    assert_eq!(held.len(), 1);
+    git::restore_file(&dir, &held[0].hash, &file).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+    // The text before the restore is kept too.
+    let held = git::file_checkpoints(&dir, &file);
+    git::restore_file(&dir, &held[0].hash, &file).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "three\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}

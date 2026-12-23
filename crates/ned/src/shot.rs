@@ -157,7 +157,7 @@ async fn check_editing(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::pa
     report("loaded the file", cx);
     let _ = window.update(cx, |_, window, cx| {
         ned.update(cx, |ned, cx| {
-            ned.naming = Some("Character".into());
+            ned.naming = Some(crate::files_ops::Naming::New("Character".into()));
             ned.name_input.update(cx, |input, cx| input.focus(window, cx));
             cx.notify();
         });
@@ -166,6 +166,137 @@ async fn check_editing(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::pa
     keys(&["a", "d", "a", "enter"], cx).await;
     let made = ned.read_with(cx, |ned, _| (ned.current().map(|id| ned.world.note(id).title.clone()), ned.current_file().is_some_and(|f| ned.source.contains(&f))));
     eprintln!("shot new: open={:?} as source={}", made.0, made.1);
+    ops(window, ned, out, cx).await;
+}
+
+/// Search, checkpoint, rename and delete on the copy, and the zoom keys.
+async fn ops(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, cx: &mut gpui_kit::AsyncApp) {
+    let wait = |cx: &gpui_kit::AsyncApp| cx.background_executor().timer(std::time::Duration::from_millis(900));
+    let root = ned.read_with(cx, |ned, _| ned.world.root.clone());
+    let snap = |name: &str, cx: &mut gpui_kit::AsyncApp| {
+        let file = out.join(format!("{name}.png"));
+        let _ = window.update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            if let Ok(image) = window.render_to_image() {
+                let _ = image.save(file);
+            }
+        });
+    };
+    let _ = window.update(cx, |_, window, cx| ned.update(cx, |ned, cx| ned.open_search("tide", window, cx)));
+    wait(cx).await;
+    let hits = ned.read_with(cx, |ned, cx| ned.search_results(cx).len());
+    snap("23-search-files", cx);
+    let _ = window.update(cx, |_, window, cx| ned.update(cx, |ned, cx| ned.accept_search(false, window, cx)));
+    wait(cx).await;
+    eprintln!("shot search: {hits} hit(s), open={:?}", ned.read_with(cx, |ned, _| ned.current_file().and_then(|f| f.file_name().map(|n| n.to_owned()))));
+
+    let done = window.update(cx, |_, _, cx| ned.update(cx, |ned, cx| ned.checkpoint("Checkpoint", cx))).unwrap_or(false);
+    wait(cx).await;
+    let dirty = ned_core::git::run(&root, &["status", "--porcelain"]).unwrap_or_default();
+    eprintln!("shot checkpoint: ok={done} changes left={}", dirty.lines().count());
+
+    std::fs::write(root.join("extras/tide_table.py"), "print(1)\n").expect("a writable copy");
+    cx.background_executor().timer(std::time::Duration::from_secs(19)).await;
+    let held = ned_core::git::checkpoints(&root).len();
+    let _ = window.update(cx, |_, _, cx| {
+        ned.update(cx, |ned, cx| {
+            ned.right_mode = crate::app::RightMode::Git;
+            ned.scope = crate::app::Scope::File;
+            ned.open_path(root.join("extras/tide_table.py"), false, cx);
+        })
+    });
+    wait(cx).await;
+    wait(cx).await;
+    snap("24-checkpoints", cx);
+    eprintln!("shot automatic checkpoint: {held} held");
+
+    let renamed = window.update(cx, |_, _, cx| {
+        ned.update(cx, |ned, cx| {
+            let from = ned.world.find("Pell").map(|id| ned.world.note(id).path.clone()).expect("a sample note");
+            ned.rename(&from, "Pellford", cx)
+        })
+    });
+    wait(cx).await;
+    let links = std::fs::read_to_string(root.join("world/objects/The Toll Ledger.md")).unwrap_or_default().contains("[[Pellford]]");
+    eprintln!("shot rename: {:?} links repaired={links}", renamed.map(|r| r.is_ok()));
+    let _ = window.update(cx, |_, _, cx| ned.update(cx, |ned, cx| ned.delete(&root.join("extras/tide_table.py"), cx)));
+    wait(cx).await;
+    eprintln!("shot delete: gone={}", !root.join("extras/tide_table.py").exists());
+
+    for (keys, name) in [(&["cmd-=", "cmd-=", "cmd-alt-="][..], "25-zoom-keys"), (&["cmd-0", "cmd-alt-0"][..], "26-zoom-reset")] {
+        for key in keys {
+            let _ = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(Keystroke::parse(key).expect("a known key"), cx);
+            });
+            wait(cx).await;
+        }
+        let (ui, text) = ned.read_with(cx, |ned, _| (ned.ui_scale, ned.text_size));
+        eprintln!("shot zoom {name}: ui={ui} text={text}");
+    }
+}
+
+/// A walk through any world, from `NED_TOUR`: steps split by `;`, each saved
+/// as a picture. It opens and looks, and writes nothing.
+async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, spec: &str, cx: &mut gpui_kit::AsyncApp) {
+    use gpui_kit::*;
+    let wait = |cx: &gpui_kit::AsyncApp| cx.background_executor().timer(std::time::Duration::from_millis(1500));
+    let spec: &'static str = spec.to_string().leak();
+    for (n, step) in spec.split(';').enumerate() {
+        let (what, value) = step.split_once(':').unwrap_or((step, ""));
+        let _ = window.update(cx, |_, window, cx| match what {
+            "click" => {
+                let Some((x, y)) = value.split_once(',') else { return };
+                let position = point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+                let modifiers = Modifiers::default();
+                window.draw(cx).clear(cx);
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
+                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
+            }
+            "key" => {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(Keystroke::parse(value).expect("a known key"), cx);
+            }
+            _ => ned.update(cx, |ned, cx| {
+                match what {
+                    "open" => open(ned, value, cx),
+                    "search" => ned.open_search(value, window, cx),
+                    "close" => ned.close_search(window, cx),
+                    "bottom" => {
+                        let tab = match value {
+                            "timeline" => BottomTab::Timeline,
+                            "travel" => BottomTab::Travel,
+                            "assets" => BottomTab::Assets,
+                            "scenes" => BottomTab::Scenes,
+                            _ => BottomTab::Terminal,
+                        };
+                        ned.set_bottom(tab, window, cx);
+                    }
+                    "files" => ned.show_files = true,
+                    "source" => {
+                        if let Some(path) = ned.current_file() {
+                            ned.toggle_source(&path, cx);
+                        }
+                    }
+                    _ => {}
+                }
+                cx.notify();
+            }),
+        });
+        wait(cx).await;
+        let _ = window.update(cx, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let frame = std::time::Instant::now();
+            window.refresh();
+            window.draw(cx).clear(cx);
+            eprintln!("shot tour {n:02} {what}: frame {:.1} ms", frame.elapsed().as_secs_f64() * 1000.);
+            if let Ok(image) = window.render_to_image() {
+                let _ = image.save(out.join(format!("tour-{n:02}.png")));
+            }
+        });
+    }
 }
 
 fn open(ned: &mut Ned, name: &str, cx: &mut Context<Ned>) {
@@ -328,6 +459,10 @@ pub fn run(window: AnyWindowHandle, ned: Entity<Ned>, out: PathBuf, cx: &mut App
             }
             eprintln!("shot frame: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(loops));
         });
+        if let Ok(spec) = std::env::var("NED_TOUR") {
+            tour(window, &ned, &out, &spec, cx).await;
+            return;
+        }
         check_input(window, &ned, &out, cx).await;
         check_editing(window, &ned, &out, cx).await;
         for (name, step) in STEPS {

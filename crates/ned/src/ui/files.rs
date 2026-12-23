@@ -464,7 +464,12 @@ impl Ned {
             _ => file_icon(&path),
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let menu_for = path.clone();
         row(("file", i), p)
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.row_menu = Some((menu_for.clone(), event.position));
+                cx.notify();
+            }))
             .pl(rems((8. + depth as f32 * 12.) / 14.))
             .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.active))
             .child(icon(glyph, p.muted))

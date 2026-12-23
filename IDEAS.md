@@ -73,10 +73,15 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Zoom levels for the UI and for Markdown | done |
 | Fold a heading | done |
 | YAML headers | done |
-| Search the names of all files with ⌘K | open |
+| Search the names of all files with ⌘K | done |
 | Zoom the terminal with the UI | open |
 | Edit files, with raw Markdown and highlighting | done |
 | Keep the app light: highlight only Markdown, Python and config files | done |
 | Custom calendars | done |
 | A templates folder with standard files that the app knows | done |
 | Docs for agents on what is computed from the files | done: `guide/` |
+| A quick checkpoint command that commits all changes | done: ⌥⌘S and `ned checkpoint` |
+| Automatic checkpoints and restore | done |
+| Rename and delete inside the app | done |
+| Open the last folder | done |
+| Jujutsu | not now: plain git checkpoints instead |
