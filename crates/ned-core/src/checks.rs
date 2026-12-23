@@ -20,7 +20,7 @@ impl World {
 
         for note in &self.notes {
             for link in &note.parsed.links {
-                if self.find(&link.target).is_none() {
+                if !link.target.is_empty() && self.find(&link.target).is_none() {
                     out.push(Check {
                         title: "Broken link",
                         detail: format!("{} links to {}, which does not exist.", note.title, link.target),

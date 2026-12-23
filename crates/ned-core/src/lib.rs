@@ -284,7 +284,7 @@ impl World {
             .links
             .iter()
             .map(|l| {
-                let url = match self.find(&l.target) {
+                let url = match if l.target.is_empty() { Some(id) } else { self.find(&l.target) } {
                     Some(to) => format!("ned:{to}"),
                     None => "ned:missing".to_string(),
                 };

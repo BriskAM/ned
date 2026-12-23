@@ -138,6 +138,8 @@ fn wiki_links(line: &str, start: usize, out: &mut Vec<WikiLink>) {
             None => (inner, inner),
         };
         let target = target.split('#').next().unwrap_or(target).trim();
+        // `[[#Section]]` is a link inside the same note. Show the section name.
+        let label = if target.is_empty() { label.trim_start_matches('#') } else { label };
         out.push(WikiLink {
             target: target.to_string(),
             label: label.trim().to_string(),

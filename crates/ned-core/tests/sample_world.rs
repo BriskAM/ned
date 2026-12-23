@@ -132,3 +132,16 @@ fn map_pins() {
     assert!((at("The Tin Goose").0 - 0.615).abs() < 1e-6);
     assert!(w.map(w.find("Pell").unwrap()).is_none());
 }
+
+#[test]
+fn a_link_to_a_section_of_the_same_note_is_fine() {
+    let dir = std::env::temp_dir().join(format!("ned-section-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("A.md"), "# A\n\nSee [[#The end]] and [[B]].\n\n## The end\n").unwrap();
+    std::fs::write(dir.join("B.md"), "# B\n\n[[A]]\n").unwrap();
+    let w = World::open(&dir).unwrap();
+    assert!(w.checks.is_empty(), "{:?}", w.checks);
+    assert!(w.linked_markdown(w.find("A").unwrap()).contains("[The end](ned:0)"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
