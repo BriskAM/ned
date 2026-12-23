@@ -109,3 +109,4 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Word counts for the note and the manuscript | done |
 | Drag a tab to the edge of a pane to split it | open |
 | A daily word goal | open |
+| A full right click menu for files and folders | done |

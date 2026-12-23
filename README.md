@@ -68,6 +68,8 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | ⇧⌘T | Reopen the closed tab |
 | ⇧⌘C | Copy a link to the note |
 | ⌥⌘R | Show the file in Finder |
+| ⌥⌘C, ⌥⇧⌘C | Copy the path, the relative path |
+| F2 | Rename the file |
 | ⌥⌘I, ⌥⌘G | Icon and colour, tags of this file |
 | ⌥⌘L, ⌥⌘A | Choose the timeline, the chapter to read up to |
 | ⌘E | Show or hide the Markdown source |

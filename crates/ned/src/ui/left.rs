@@ -250,6 +250,8 @@ impl Ned {
                     .child(div().text_sm().text_color(p.muted).child(match template {
                         crate::files_ops::Naming::New(t) => format!("New {}. Enter makes it.", t.to_lowercase()),
                         crate::files_ops::Naming::Rename(_) => "New name. Enter saves it.".to_string(),
+                        crate::files_ops::Naming::File(folder) => format!("New file in {}. Enter makes it.", folder.file_name().unwrap_or_default().to_string_lossy()),
+                        crate::files_ops::Naming::Folder(folder) => format!("New folder in {}. Enter makes it.", folder.file_name().unwrap_or_default().to_string_lossy()),
                     }))
                     .child(Input::new(&self.name_input).appearance(false))
             }))

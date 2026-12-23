@@ -4,7 +4,7 @@ use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::tabs::{Closing, DockTab};
 use crate::ui::popup::Popup;
-use crate::{GoToHeading, MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{CopyPath, CopyRelativePath, RenameFile, GoToHeading, MoveTab, EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::text::TextViewState;
 use gpui_kit::*;
@@ -234,6 +234,10 @@ pub struct Ned {
     pub name_input: Entity<InputState>,
     /// The file whose right click menu is open, and where.
     pub row_menu: Option<(PathBuf, Point<Pixels>)>,
+    /// The file that was cut or copied, and whether it was cut.
+    pub clip: Option<(PathBuf, bool)>,
+    /// Where the next shell starts, instead of the world folder.
+    pub terminal_folder: Option<PathBuf>,
     pub notice: Option<SharedString>,
     pub _notice: Task<()>,
     /// The files of the folder that are not notes, for search.
@@ -428,6 +432,8 @@ impl Ned {
             naming: None,
             name_input,
             row_menu: None,
+            clip: None,
+            terminal_folder: None,
             notice: None,
             _notice: Task::ready(()),
             found_files: Vec::new(),
@@ -685,6 +691,8 @@ impl Ned {
             }
             Naming::Rename(path) => self.rename(path, &name, cx),
             Naming::New(template) => self.make_note(template, &name, cx),
+            Naming::File(folder) => self.make_entry(folder, &name, false, cx),
+            Naming::Folder(folder) => self.make_entry(folder, &name, true, cx),
         };
         match done {
             Ok(()) => {
@@ -1406,7 +1414,7 @@ impl Ned {
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
         // The picture mode types its example command before the shell starts.
         let command = if cfg!(feature = "shot") { format!("/bin/sh -c \"eval \\\"$NED_RUN\\\"; exec {shell} -l\"") } else { format!("{shell} -l") };
-        let mut options = TerminalOptions::new(command, self.world.root.clone());
+        let mut options = TerminalOptions::new(command, self.terminal_folder.take().unwrap_or_else(|| self.world.root.clone()));
         options.focus_on_spawn = false;
         options.quiet_login = true;
         match Terminal::spawn(options, window, cx) {
@@ -1644,6 +1652,21 @@ impl Ned {
             }
         }))
         .on_action(cx.listener(|this, _: &TagGuide, _, cx| this.open_guide(cx)))
+        .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
+            if let Some(path) = this.current_file() {
+                this.copy_path(&path, false, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &CopyRelativePath, _, cx| {
+            if let Some(path) = this.current_file() {
+                this.copy_path(&path, true, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &RenameFile, window, cx| {
+            if let Some(path) = this.current_file() {
+                this.start_rename(path, window, cx);
+            }
+        }))
         .on_action(cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_tab(window, cx)))
         .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
             if let Some(tab) = this.here().cloned() {

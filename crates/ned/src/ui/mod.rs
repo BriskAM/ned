@@ -14,6 +14,7 @@ pub mod popup;
 mod scenes;
 mod search;
 mod looks;
+mod file_menu;
 mod tab_bar;
 pub use looks::look_matches;
 pub use search::COMMANDS;
@@ -172,7 +173,7 @@ pub fn bottom_hint(button: Stateful<Div>, tab: BottomTab) -> Stateful<Div> {
     }
 }
 
-type Choice = (SharedString, Box<dyn Fn(&mut Ned, &mut Window, &mut Context<Ned>)>);
+type Choice = (SharedString, &'static str, Box<dyn Fn(&mut Ned, &mut Window, &mut Context<Ned>)>);
 
 /// The lines of a right click menu. `None` is a rule between two groups.
 pub struct Choices(Vec<Option<Choice>>);
@@ -183,7 +184,12 @@ impl Choices {
     }
 
     pub fn add(&mut self, label: impl Into<SharedString>, act: impl Fn(&mut Ned, &mut Window, &mut Context<Ned>) + 'static) {
-        self.0.push(Some((label.into(), Box::new(act))));
+        self.add_key(label, "", act);
+    }
+
+    /// A line that also shows the keys for the same thing.
+    pub fn add_key(&mut self, label: impl Into<SharedString>, key: &'static str, act: impl Fn(&mut Ned, &mut Window, &mut Context<Ned>) + 'static) {
+        self.0.push(Some((label.into(), key, Box::new(act))));
     }
 
     pub fn line(&mut self) {
@@ -196,9 +202,9 @@ impl Choices {
 pub fn menu_place(at: Point<Pixels>, rows: usize, window: Size<Pixels>) -> Point<Pixels> {
     let scale = crate::theme::scale();
     // A row, and room for the edges and two rules.
-    let (wide, tall) = (px(190. * scale), px((rows as f32 * 20.5 + 32.) * scale));
+    let (wide, tall) = (px(225. * scale), px((rows as f32 * 20.5 + 32.) * scale));
     let x = if at.x + wide > window.width { at.x - wide } else { at.x };
-    let y = if at.y + tall > window.height { at.y - tall } else { at.y };
+    let y = if at.y + tall <= window.height { at.y } else if at.y >= tall { at.y - tall } else { window.height - tall };
     point(x.max(px(4.)), y.max(px(4.)))
 }
 
@@ -327,41 +333,17 @@ impl Ned {
 
     /// The right click menu of a file in the tree.
     fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let mut list = Choices::new();
-        if path.is_file() {
-            let (opened, below) = (path.clone(), path.clone());
-            list.add("Open in Second Pane", move |this, _, cx| this.split_with(this.tab_of(opened.clone()), cx));
-            list.add("Open in Bottom Panel", move |this, window, cx| this.dock_open(below.clone(), window, cx));
-            list.line();
-        }
-        let named = path.clone();
-        list.add("Copy Link", move |this, _, cx| this.copy_link_to(&named, cx));
-        let styled = path.clone();
-        list.add("Icon and Colour…", move |this, window, cx| this.pick_look(styled.clone(), window, cx));
-        if path.is_file() {
-            let tagged = path.clone();
-            list.add("Tags…", move |this, window, cx| this.pick_tags(tagged.clone(), window, cx));
-        }
-        let shown = path.clone();
-        list.add("Show in Finder", move |_, _, _| crate::media::show_in_finder(&shown));
-        // The folder of the world stays where it is.
-        if path != self.world.root {
-            list.line();
-            let renamed = path.clone();
-            list.add("Rename…", move |this, window, cx| this.start_rename(renamed.clone(), window, cx));
-            list.add("Move to Trash…", move |this, window, cx| this.ask_delete(path.clone(), window, cx));
-        }
-        self.context_menu(list, at, p, cx)
+        self.context_menu(self.file_choices(&path), at, p, cx)
     }
 
     /// A right click menu. A click anywhere closes it.
     fn context_menu(&self, list: Choices, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let at = menu_place(at, list.0.iter().flatten().count(), self.viewport);
-        let mut card = menu(p).left(at.x).top(at.y);
+        let mut card = menu(p).left(at.x).top(at.y).w(rems(240./14.));
         for (i, choice) in list.0.into_iter().enumerate() {
             card = match choice {
                 None => card.child(div().flex_none().h(px(1.)).my_1().bg(p.border)),
-                Some((label, act)) => card.child(row(("choice", i), p).rounded_sm().child(label).on_click(cx.listener(move |this, _, window, cx| {
+                Some((label, key, act)) => card.child(row(("choice", i), p).rounded_sm().child(label).child(div().flex_1()).child(div().text_color(p.muted).child(key)).on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.row_menu = None;
                     this.tab_menu = None;

@@ -14,6 +14,9 @@ pub enum Naming {
     /// A new note from this template.
     New(String),
     Rename(PathBuf),
+    /// A new file, or folder, in this folder.
+    File(PathBuf),
+    Folder(PathBuf),
 }
 
 fn file_name(path: &Path) -> String {
@@ -39,7 +42,126 @@ pub fn confirm(title: String, detail: String, yes: &'static str, window: &mut Wi
     .detach();
 }
 
+/// A name in `folder` that nothing has yet: `Name copy`, `Name copy 2`.
+fn free_name(folder: &Path, path: &Path) -> PathBuf {
+    let plain = folder.join(path.file_name().unwrap_or_default());
+    if !plain.exists() {
+        return plain;
+    }
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (1..)
+        .map(|n| folder.join(if n == 1 { format!("{stem} copy{ext}") } else { format!("{stem} copy {n}{ext}") }))
+        .find(|p| !p.exists())
+        .expect("a free name")
+}
+
+fn copy_all(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() {
+        return std::fs::copy(from, to).map(|_| ());
+    }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        copy_all(&entry.path(), &to.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
 impl Ned {
+    /// Makes an empty file or folder. A file with no ending is a note.
+    pub fn make_entry(&mut self, folder: &Path, name: &str, is_folder: bool, cx: &mut Context<Self>) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.starts_with('/') || name.split('/').any(|part| part == "..") {
+            return Err(format!("{name} cannot be a file name"));
+        }
+        let mut path = folder.join(name);
+        if !is_folder && path.extension().is_none() {
+            path.set_extension("md");
+        }
+        if path.exists() {
+            return Err(format!("{name} is there already"));
+        }
+        let made = if is_folder {
+            std::fs::create_dir_all(&path)
+        } else {
+            path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::File::create_new(&path).map(|_| ()))
+        };
+        made.map_err(|e| e.to_string())?;
+        self.open_dirs.insert(folder.to_path_buf());
+        self.reload(cx);
+        if !is_folder {
+            self.source.insert(path.clone());
+            self.open_path(path, false, cx);
+        }
+        Ok(())
+    }
+
+    pub fn duplicate(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let to = free_name(path.parent().unwrap_or(&self.world.root), path);
+        match copy_all(path, &to) {
+            Ok(()) => self.reload(cx),
+            Err(error) => self.say(format!("Cannot copy: {error}"), cx),
+        }
+    }
+
+    /// Puts the cut or copied file into a folder.
+    pub fn paste(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        let Some((from, cut)) = self.clip.clone() else { return };
+        if folder.starts_with(&from) {
+            return self.say("A folder cannot go inside itself.", cx);
+        }
+        if cut && from.parent() == Some(folder) {
+            return;
+        }
+        let to = free_name(folder, &from);
+        let done = if cut { std::fs::rename(&from, &to) } else { copy_all(&from, &to) };
+        if let Err(error) = done {
+            return self.say(format!("Cannot paste: {error}"), cx);
+        }
+        if cut {
+            self.clip = None;
+            self.retarget(&[(from.clone(), to.clone())]);
+            if let Err(error) = ned_core::looks::moved(&self.world.root, &self.world.item(&from), &self.world.item(&to)) {
+                self.say(format!("The icon was not moved: {error}"), cx);
+            }
+        }
+        self.open_dirs.insert(folder.to_path_buf());
+        self.reload(cx);
+    }
+
+    pub fn copy_path(&mut self, path: &Path, relative: bool, cx: &mut Context<Self>) {
+        let text = if relative { self.world.item(path) } else { path.display().to_string() };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        self.say(format!("Copied {text}"), cx);
+    }
+
+    /// Adds a line to `.gitignore`, or to the list that only this copy has.
+    pub fn ignore(&mut self, path: &Path, local: bool, cx: &mut Context<Self>) {
+        let slash = if path.is_dir() { "/" } else { "" };
+        let item = self.world.item(path);
+        let (file, line) = if local {
+            let ask = |what: &[&str]| git::run(&self.world.root, what).map(|t| t.trim().to_string());
+            let (Ok(file), Ok(prefix)) = (ask(&["rev-parse", "--git-path", "info/exclude"]), ask(&["rev-parse", "--show-prefix"])) else {
+                return self.say("This folder is not in git.", cx);
+            };
+            (self.world.root.join(file), format!("/{prefix}{item}{slash}"))
+        } else {
+            (self.world.root.join(".gitignore"), format!("/{item}{slash}"))
+        };
+        let old = std::fs::read_to_string(&file).unwrap_or_default();
+        if old.lines().any(|l| l == line) {
+            return self.say("It is there already.", cx);
+        }
+        let gap = if old.is_empty() || old.ends_with('\n') { "" } else { "\n" };
+        let done = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, format!("{old}{gap}{line}\n")));
+        match done {
+            Ok(()) => self.say(format!("Added {line}"), cx),
+            Err(error) => self.say(format!("Cannot write: {error}"), cx),
+        }
+        self.refresh_git(cx);
+    }
+
     /// A short line in the status bar.
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.notice = Some(text.into());
@@ -142,7 +264,7 @@ impl Ned {
     }
 
     /// Open tabs follow files that moved, also files in a moved folder.
-    fn retarget(&mut self, moves: &[(PathBuf, PathBuf)]) {
+    pub fn retarget(&mut self, moves: &[(PathBuf, PathBuf)]) {
         let moved = |path: &Path| moves.iter().find_map(|(from, to)| path.strip_prefix(from).ok().map(|rest| if rest.as_os_str().is_empty() { to.clone() } else { to.join(rest) }));
         let change = |tab: &mut Tab| {
             let (Tab::Note(path) | Tab::Asset(path) | Tab::File(path) | Tab::Diff { path, .. }) = tab;
