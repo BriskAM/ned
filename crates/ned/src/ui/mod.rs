@@ -1,0 +1,254 @@
+//! The window: title bar, three columns, bottom panel, status bar and search.
+
+mod bottom;
+mod center;
+mod graph;
+mod left;
+mod right;
+
+use crate::app::{BottomTab, Ned};
+use crate::theme::Palette;
+use crate::{OpenNote, ToggleBottom, ToggleLeft, ToggleRight};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::{Icon, Sizable as _, TitleBar};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use ned_core::Kind;
+
+pub fn icon(name: IconName, color: Hsla) -> Icon {
+    Icon::new(name).xsmall().text_color(color)
+}
+
+pub fn kind_icon(kind: Kind) -> IconName {
+    match kind {
+        Kind::Chapter => IconName::BookOpen,
+        Kind::Person => IconName::User,
+        Kind::Place => IconName::MapPin,
+        Kind::Object => IconName::Package,
+        Kind::Lore => IconName::ScrollText,
+        Kind::Plan => IconName::Waypoints,
+        Kind::Event => IconName::Calendar,
+        Kind::Map => IconName::Map,
+        Kind::Reference => IconName::Table,
+        Kind::Note => IconName::FileText,
+    }
+}
+
+/// A compact list row, 24 px high.
+pub fn row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(24.))
+        .px_2()
+        .rounded_sm()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(p.hover))
+}
+
+/// A small heading inside a panel.
+pub fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
+    div().flex_none().px_2().pt_3().pb_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.into())
+}
+
+/// A toggle in a bar.
+pub fn chip(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .h(px(20.))
+        .px_2()
+        .rounded_sm()
+        .cursor_pointer()
+        .text_color(if on { p.text } else { p.muted })
+        .when(on, |d| d.bg(p.active))
+        .hover(move |s| s.bg(p.hover))
+}
+
+impl Ned {
+    fn title_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let world = self.world.root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        TitleBar::new().child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_3()
+                .pr_2()
+                .text_sm()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(world))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_color(p.muted)
+                        .child(icon(IconName::GitBranch, p.muted))
+                        .child(self.git.status.branch.clone()),
+                )
+                .child(div().flex_1())
+                .child(
+                    chip("title-search", false, p)
+                        .child(icon(IconName::Search, p.muted))
+                        .child("Search  ⌘K")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx))),
+                ),
+        )
+    }
+
+    fn status_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let filters = [
+            (None, IconName::Folders),
+            (Some(Kind::Person), IconName::User),
+            (Some(Kind::Place), IconName::MapPin),
+            (Some(Kind::Object), IconName::Package),
+            (Some(Kind::Plan), IconName::Waypoints),
+            (Some(Kind::Event), IconName::Calendar),
+        ];
+        let mut bar = div().flex().flex_none().items_center().gap_0p5().h(px(28.)).px_1p5().bg(p.bar).border_t_1().border_color(p.border).text_xs();
+        for (i, (kind, name)) in filters.into_iter().enumerate() {
+            let on = self.show_left && self.filter == kind;
+            bar = bar.child(chip(("filter", i), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, _, cx| {
+                this.show_left = !(this.show_left && this.filter == kind);
+                this.filter = kind;
+                cx.notify();
+            })));
+        }
+        let problems = self.world.checks().len();
+        bar = bar.child(div().flex_1()).child(
+            chip("problems", false, p)
+                .child(icon(IconName::TriangleAlert, if problems > 0 { p.yellow } else { p.muted }))
+                .child(format!("{} notes · {problems} checks", self.world.notes.len()))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_right = true;
+                    this.right_mode = crate::app::RightMode::Links;
+                    this.scope = crate::app::Scope::Project;
+                    cx.notify();
+                })),
+        );
+        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Travel, IconName::Route)] {
+            let on = self.show_bottom && self.bottom == tab;
+            bar = bar.child(chip(("bottom", tab as usize), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, window, cx| {
+                if this.show_bottom && this.bottom == tab {
+                    window.dispatch_action(Box::new(ToggleBottom), cx);
+                } else {
+                    this.set_bottom(tab, window, cx);
+                }
+            })));
+        }
+        bar.child(chip("toggle-left", false, p).child(icon(IconName::PanelLeft, p.muted)).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
+            .child(chip("toggle-right", false, p).child(icon(IconName::PanelRight, p.muted)).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
+    }
+
+    fn search_overlay(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let results = self.search_results(cx);
+        let count = results.len();
+        let mut list = div().flex().flex_col().p_1();
+        if results.is_empty() {
+            list = list.child(div().px_2().py_1().text_color(p.muted).child("No match"));
+        }
+        for (i, id) in results.into_iter().enumerate() {
+            let note = self.world.note(id);
+            list = list.child(
+                row(("result", i), p)
+                    .h(px(28.))
+                    .when(i == self.selected, |d| d.bg(p.active))
+                    .child(icon(kind_icon(note.kind), p.kind(note.kind)))
+                    .child(note.title.clone())
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(p.muted).child(note.kind.title()))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.selected = i;
+                        this.accept_search(false, window, cx);
+                    })),
+            );
+        }
+        div()
+            .id("shade")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(72.))
+            .occlude()
+            .on_click(cx.listener(|this, _, window, cx| this.close_search(window, cx)))
+            .child(
+                div()
+                    .id("search")
+                    .w(px(560.))
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded_lg()
+                    .shadow_lg()
+                    .overflow_hidden()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        match event.keystroke.key.as_str() {
+                            "down" => this.selected = (this.selected + 1).min(count.saturating_sub(1)),
+                            "up" => this.selected = this.selected.saturating_sub(1),
+                            "escape" => this.close_search(window, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .child(div().p_1().border_b_1().border_color(p.border).child(Input::new(&self.search).appearance(false)))
+                    .child(list),
+            )
+    }
+}
+
+impl Render for Ned {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette(cx);
+
+        let mut columns = h_resizable("columns");
+        columns = columns.child(resizable_panel().size(px(250.)).size_range(px(180.)..px(440.)).visible(self.show_left).child(self.left(p, cx)));
+        columns = columns.child(
+            resizable_panel().child(
+                v_resizable("middle")
+                    .child(resizable_panel().child(self.center(p, cx)))
+                    .child(resizable_panel().size(px(240.)).size_range(px(120.)..px(600.)).visible(self.show_bottom).child(self.bottom_panel(p, cx))),
+            ),
+        );
+        columns = columns.child(resizable_panel().size(px(290.)).size_range(px(220.)..px(460.)).visible(self.show_right).child(self.right(p, cx)));
+
+        let root = div()
+            .track_focus(&self.focus)
+            .key_context("Ned")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(p.editor)
+            .text_color(p.text)
+            .text_sm()
+            .on_action(cx.listener(|this, action: &OpenNote, _, cx| {
+                if action.id >= this.world.notes.len() {
+                    return;
+                }
+                if action.split {
+                    this.split(false, cx);
+                    this.focused = 1;
+                }
+                this.open(action.id, cx);
+            }))
+            .child(self.title_bar(p, cx))
+            .child(div().flex_1().min_h_0().child(columns))
+            .child(self.status_bar(p, cx))
+            .when(self.search_open, |d| d.child(self.search_overlay(p, cx)));
+        self.actions(root, cx)
+    }
+}

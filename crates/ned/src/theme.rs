@@ -1,0 +1,105 @@
+//! Colours in the manner of Zed's One Dark and One Light, written for ned.
+
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::*;
+use ned_core::Kind;
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub editor: Hsla,
+    pub panel: Hsla,
+    pub bar: Hsla,
+    pub border: Hsla,
+    pub hover: Hsla,
+    pub active: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+    pub accent: Hsla,
+    pub green: Hsla,
+    pub red: Hsla,
+    pub yellow: Hsla,
+    pub dark: bool,
+}
+
+fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+impl Palette {
+    pub fn get(dark: bool) -> Palette {
+        if dark {
+            Palette {
+                editor: c(0x282c33),
+                panel: c(0x2f343e),
+                bar: c(0x3b414d),
+                border: c(0x464b57),
+                hover: c(0x363c46),
+                active: c(0x454a56),
+                text: c(0xdce0e5),
+                muted: c(0x878a98),
+                accent: c(0x74ade8),
+                green: c(0xa1c181),
+                red: c(0xd07277),
+                yellow: c(0xdec184),
+                dark,
+            }
+        } else {
+            Palette {
+                editor: c(0xfafafa),
+                panel: c(0xebebec),
+                bar: c(0xdcdcdd),
+                border: c(0xc9c9ca),
+                hover: c(0xdfdfe0),
+                active: c(0xcacaca),
+                text: c(0x242529),
+                muted: c(0x6d6e75),
+                accent: c(0x3b6fd4),
+                green: c(0x4f7d32),
+                red: c(0xc0393f),
+                yellow: c(0x9a6b00),
+                dark,
+            }
+        }
+    }
+
+    /// One colour for each kind, used by icons and graph dots.
+    pub fn kind(&self, kind: Kind) -> Hsla {
+        match kind {
+            Kind::Person => self.accent,
+            Kind::Place => self.green,
+            Kind::Object => self.yellow,
+            Kind::Lore => c(if self.dark { 0xb477cf } else { 0x8a46a8 }),
+            Kind::Plan => c(if self.dark { 0xd19a66 } else { 0xad5f1d }),
+            Kind::Event => self.red,
+            Kind::Chapter => self.text,
+            Kind::Map => c(if self.dark { 0x6eb4bf } else { 0x2a7d89 }),
+            Kind::Reference | Kind::Note => self.muted,
+        }
+    }
+}
+
+/// Follows the system appearance, and matches the widgets to the palette.
+pub fn apply(cx: &mut App) {
+    let dark = match std::env::var("NED_THEME").as_deref() {
+        Ok("light") => false,
+        Ok("dark") => true,
+        _ => matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark),
+    };
+    Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, None, cx);
+    let p = Palette::get(dark);
+    let theme = Theme::global_mut(cx);
+    theme.font_size = px(14.);
+    theme.colors.background = p.editor;
+    theme.colors.foreground = p.text;
+    theme.colors.muted = p.panel;
+    theme.colors.muted_foreground = p.muted;
+    theme.colors.border = p.border;
+    theme.colors.link = p.accent;
+    theme.colors.link_hover = p.accent;
+    theme.colors.link_active = p.accent;
+    theme.colors.popover = p.panel;
+    theme.colors.popover_foreground = p.text;
+    theme.colors.title_bar = p.bar;
+    theme.colors.title_bar_border = p.border;
+    theme.colors.input = p.border;
+}

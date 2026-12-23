@@ -1,0 +1,212 @@
+//! The panes with their tabs, path line and reading view.
+
+use super::{chip, icon, kind_icon};
+use crate::OpenNote;
+use crate::app::{Ned, Tab};
+use crate::theme::Palette;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::text::TextView;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use ned_core::{Id, World};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// What the hover card shows for one link.
+#[derive(Clone)]
+struct Peek {
+    title: SharedString,
+    kind: SharedString,
+    lines: Vec<SharedString>,
+    palette: Palette,
+}
+
+impl Render for Peek {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let mut card = div()
+            .w(px(320.))
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(p.panel)
+            .text_color(p.text)
+            .text_sm()
+            .border_1()
+            .border_color(p.border)
+            .rounded_lg()
+            .shadow_lg()
+            .child(div().flex().justify_between().child(div().font_weight(FontWeight::SEMIBOLD).child(self.title.clone())).child(div().text_xs().text_color(p.muted).child(self.kind.clone())));
+        for line in &self.lines {
+            card = card.child(div().text_color(p.muted).child(line.clone()));
+        }
+        card
+    }
+}
+
+fn peek(world: &World, id: Id, reason: Option<&str>, palette: Palette) -> Peek {
+    let note = world.note(id);
+    let mut lines: Vec<SharedString> = note.parsed.fields.iter().take(4).map(|f| format!("{}: {}", f.key, ned_core::md::plain(&f.value)).into()).collect();
+    let summary = note.text.lines().find(|l| !l.is_empty() && !l.starts_with(['#', '-', '|', '!', '>']) && !l.starts_with("Also known"));
+    if let Some(summary) = summary {
+        let mut short: String = ned_core::md::plain(summary).chars().take(180).collect();
+        if short.len() < summary.len() {
+            short.push('…');
+        }
+        lines.push(short.into());
+    }
+    if let Some(reason) = reason {
+        lines.push(format!("Chosen because {reason}.").into());
+    }
+    Peek { title: note.title.clone().into(), kind: note.kind.title().into(), lines, palette }
+}
+
+impl Ned {
+    pub(super) fn center(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if self.panes.len() == 1 {
+            return self.pane_view(0, p, cx).into_any_element();
+        }
+        let group = if self.vertical_split { v_resizable("split-down") } else { h_resizable("split-right") };
+        group
+            .child(resizable_panel().child(self.pane_view(0, p, cx)))
+            .child(resizable_panel().child(self.pane_view(1, p, cx)))
+            .into_any_element()
+    }
+
+    fn pane_view(&self, index: usize, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane = &self.panes[index];
+        let focused = self.focused == index;
+
+        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(px(32.)).overflow_x_scroll().bg(p.panel).border_b_1().border_color(p.border);
+        for (i, tab) in pane.tabs.iter().enumerate() {
+            let (path, changed) = match tab {
+                Tab::Note(path) => (path, false),
+                Tab::Diff { path, .. } => (path, true),
+            };
+            let note = self.world.find_path(path).map(|id| self.world.note(id));
+            let title = note.map_or_else(|| "(gone)".to_string(), |n| n.title.clone());
+            let kind = note.map_or(ned_core::Kind::Note, |n| n.kind);
+            let on = i == pane.active;
+            tabs = tabs.child(
+                div()
+                    .id(("tab", index * 1000 + i))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1p5()
+                    .px_3()
+                    .border_r_1()
+                    .border_color(p.border)
+                    .cursor_pointer()
+                    .text_color(if on { p.text } else { p.muted })
+                    .when(on, |d| d.bg(p.editor))
+                    .when(on && focused, |d| d.border_t_1().border_color(p.accent))
+                    .child(icon(if changed { IconName::GitCompare } else { kind_icon(kind) }, p.kind(kind)))
+                    .child(title)
+                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(index, i, cx);
+                    })))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.focused = index;
+                        this.panes[index].active = i;
+                        this.refresh_git(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+
+        let crumb = pane.tab().map(|tab| {
+            let (Tab::Note(path) | Tab::Diff { path, .. }) = tab;
+            let relative: PathBuf = path.strip_prefix(&self.world.root).unwrap_or(path).into();
+            let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("  ›  ");
+            if let Tab::Diff { rev, .. } = tab {
+                text.push_str(&format!("  ·  changes since {rev}"));
+            }
+            text
+        });
+
+        let body = match pane.tab() {
+            None => div().size_full().flex().items_center().justify_center().text_color(p.muted).child("⌘K to search the world").into_any_element(),
+            Some(Tab::Diff { text, .. }) => div()
+                .id(("diff", index))
+                .size_full()
+                .overflow_y_scroll()
+                .px_8()
+                .py_4()
+                .child(super::right::diff_text(text, p))
+                .into_any_element(),
+            Some(Tab::Note(path)) => match self.world.find_path(path) {
+                Some(id) => self.reading_view(index, id, p).into_any_element(),
+                None => div().p_8().text_color(p.muted).child("This file is gone.").into_any_element(),
+            },
+        };
+
+        div()
+            .id(("pane", index))
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .bg(p.editor)
+            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| this.focus_pane(index, cx)))
+            .child(tabs)
+            .children(crumb.map(|c| div().flex_none().px_3().py_1().text_xs().text_color(p.muted).border_b_1().border_color(p.border).child(c)))
+            .child(div().flex_1().min_h_0().child(body))
+    }
+
+    fn reading_view(&self, pane: usize, id: Id, p: Palette) -> impl IntoElement {
+        let note = self.world.note(id);
+        let mut cards = HashMap::new();
+        for link in &note.parsed.links {
+            if let Some(to) = self.world.find(&link.target) {
+                cards.insert(format!("ned:{to}"), peek(&self.world, to, None, p));
+            }
+        }
+        for mention in &self.world.mentions[id] {
+            if let Some(&to) = mention.candidates.first() {
+                let mut card = peek(&self.world, to, mention.reason, p);
+                if mention.reason.is_none() && mention.candidates.len() > 1 {
+                    let others: Vec<_> = mention.candidates.iter().map(|c| self.world.note(*c).title.clone()).collect();
+                    card.lines.push(format!("This name fits {}.", others.join(" and ")).into());
+                }
+                cards.insert(format!("ned:{to}"), card);
+            }
+        }
+        let cards = Arc::new(cards);
+        let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
+
+        let view = TextView::markdown(("read", pane * 100_000 + id), self.world.linked_markdown(id))
+            .selectable(true)
+            .scrollable(true)
+            .image_source(move |uri| {
+                if uri.contains("://") {
+                    ImageSource::from(uri.clone())
+                } else {
+                    ImageSource::from(folder.join(uri.as_ref()))
+                }
+            })
+            .on_link_click(|url, event, window, cx| match url.strip_prefix("ned:") {
+                Some(id) => {
+                    if let Ok(id) = id.parse() {
+                        window.dispatch_action(Box::new(OpenNote { id, split: event.modifiers().platform }), cx);
+                    }
+                }
+                None => cx.open_url(url),
+            })
+            .link_tooltip(move |url, _, cx| {
+                let card = cards.get(url.as_ref()).cloned().unwrap_or_else(|| Peek {
+                    title: "Missing".into(),
+                    kind: "".into(),
+                    lines: vec!["No note has this name.".into()],
+                    palette: p,
+                });
+                cx.new(|_| card).into()
+            });
+
+        div().size_full().flex().justify_center().child(div().h_full().w_full().max_w(px(780.)).px_8().py_4().text_size(px(15.)).line_height(relative(1.7)).child(view))
+    }
+}

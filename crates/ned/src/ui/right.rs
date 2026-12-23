@@ -1,0 +1,217 @@
+//! The right panel: Links or Git, for the focused file or the whole project.
+
+use super::{caption, chip, graph, icon, kind_icon, row};
+use crate::app::{Ned, RightMode, Scope};
+use crate::theme::Palette;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use ned_core::{Check, Id};
+
+/// A `git diff --word-diff=plain` text, with old words struck and new words green.
+pub fn diff_text(text: &str, p: Palette) -> Div {
+    let mut block = div().flex().flex_col().gap_0p5();
+    if text.trim().is_empty() {
+        return block.child(div().text_color(p.muted).child("No changes."));
+    }
+    for line in text.lines() {
+        let mut shown = String::new();
+        let mut marks = Vec::new();
+        let mut rest = line;
+        loop {
+            let next = [("[-", "-]", false), ("{+", "+}", true)]
+                .into_iter()
+                .filter_map(|(open, close, added)| rest.find(open).map(|i| (i, close, added)))
+                .min_by_key(|x| x.0);
+            let Some((start, close, added)) = next else { break };
+            let Some(length) = rest[start + 2..].find(close) else { break };
+            shown.push_str(&rest[..start]);
+            let from = shown.len();
+            shown.push_str(&rest[start + 2..start + 2 + length]);
+            let color = if added { p.green } else { p.red };
+            let style = HighlightStyle {
+                color: Some(color),
+                background_color: Some(color.opacity(0.15)),
+                strikethrough: (!added).then(|| StrikethroughStyle { thickness: px(1.), color: Some(color) }),
+                ..Default::default()
+            };
+            marks.push((from..shown.len(), style));
+            rest = &rest[start + 4 + length..];
+        }
+        shown.push_str(rest);
+        if shown.is_empty() {
+            block = block.child(div().h(px(10.)));
+        } else {
+            block = block.child(div().child(StyledText::new(shown).with_highlights(marks)));
+        }
+    }
+    block
+}
+
+impl Ned {
+    pub(super) fn right(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut head = div().flex().flex_none().items_center().gap_0p5().h(px(32.)).px_1p5().border_b_1().border_color(p.border).text_xs();
+        for (mode, label, name) in [(RightMode::Links, "Links", IconName::Network), (RightMode::Git, "Git", IconName::GitBranch)] {
+            head = head.child(chip(label, self.right_mode == mode, p).child(icon(name, p.muted)).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                this.right_mode = mode;
+                this.refresh_git(cx);
+                cx.notify();
+            })));
+        }
+        head = head.child(div().flex_1());
+        for (scope, label) in [(Scope::File, "File"), (Scope::Project, "Project")] {
+            head = head.child(chip(label, self.scope == scope, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                this.scope = scope;
+                cx.notify();
+            })));
+        }
+
+        let body = div().id("right-body").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().p_1().pb_4();
+        let body = match (self.right_mode, self.scope) {
+            (RightMode::Links, Scope::File) => self.links_file(body, p, cx),
+            (RightMode::Links, Scope::Project) => self.links_project(body, p, cx),
+            (RightMode::Git, Scope::File) => self.git_file(body, p, cx),
+            (RightMode::Git, Scope::Project) => self.git_project(body, p, cx),
+        };
+        div().size_full().flex().flex_col().bg(p.panel).child(head).child(body)
+    }
+
+    fn note_row(&self, key: (&'static str, usize), id: Id, detail: String, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let note = self.world.note(id);
+        row(key, p)
+            .child(icon(kind_icon(note.kind), p.kind(note.kind)))
+            .child(note.title.clone())
+            .child(div().flex_1())
+            .child(div().text_xs().text_color(p.muted).child(detail))
+            .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
+    }
+
+    fn check_rows(&self, body: Stateful<Div>, checks: Vec<Check>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut body = body.child(caption("Checks", p));
+        if checks.is_empty() {
+            return body.child(div().px_2().text_color(p.muted).child("No problems"));
+        }
+        for (i, check) in checks.into_iter().enumerate() {
+            let note = check.note;
+            body = body.child(
+                div()
+                    .id(("check", i))
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .rounded_sm()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.hover))
+                    .child(div().flex().items_center().gap_1p5().text_color(p.yellow).child(icon(IconName::TriangleAlert, p.yellow)).child(check.title))
+                    .child(div().text_xs().text_color(p.muted).child(check.detail))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))),
+            );
+        }
+        body
+    }
+
+    fn links_file(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let Some(id) = self.current() else {
+            return body.child(caption("Open a note to see its links", p));
+        };
+        let mut body = body.child(graph::local(&self.world, id, p)).child(caption("Links", p));
+        for (i, edge) in self.world.neighbors(id).into_iter().enumerate() {
+            let label = if edge.label == "link" { String::new() } else { edge.label };
+            body = body.child(self.note_row(("neighbor", i), edge.to, label, p, cx));
+        }
+        let seen = self.world.seen_in(id);
+        if !seen.is_empty() {
+            body = body.child(caption("Seen in", p));
+            for (i, chapter) in seen.into_iter().enumerate() {
+                let count = self.world.mentions[chapter].iter().filter(|m| m.candidates.first() == Some(&id)).count();
+                body = body.child(self.note_row(("seen", i), chapter, format!("{count}×"), p, cx));
+            }
+        }
+        let checks = self.world.checks().into_iter().filter(|c| c.note == id).collect();
+        self.check_rows(body, checks, p, cx)
+    }
+
+    fn links_project(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let body = body.child(graph::whole(&self.world, self.current(), p));
+        self.check_rows(body, self.world.checks(), p, cx)
+    }
+
+    fn git_error(&self, body: Stateful<Div>, p: Palette) -> Stateful<Div> {
+        match &self.git.error {
+            Some(error) => body.child(div().px_2().py_1().text_xs().text_color(p.red).child(error.clone())),
+            None => body,
+        }
+    }
+
+    fn git_file(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let Some(path) = self.current().map(|id| self.world.note(id).path.clone()) else {
+            return body.child(caption("Open a note to see its history", p));
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut body = self.git_error(body, p).child(caption(name, p)).child(div().flex_none().px_2().child(diff_text(&self.git.file_diff, p)));
+        body = body.child(caption("History of this file", p));
+        for (i, commit) in self.git.file_log.iter().enumerate() {
+            let (path, rev) = (path.clone(), commit.hash.clone());
+            body = body.child(
+                row(("file-commit", i), p)
+                    .child(icon(IconName::GitCommitHorizontal, p.muted))
+                    .child(div().flex_1().overflow_hidden().child(commit.subject.clone()))
+                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_diff(path.clone(), rev.clone(), cx))),
+            );
+        }
+        body
+    }
+
+    fn git_project(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let status = &self.git.status;
+        let mut body = self.git_error(body, p).child(caption(format!("Changes on {}", status.branch), p));
+        if status.changes.is_empty() {
+            body = body.child(div().px_2().text_color(p.muted).child("Nothing to commit"));
+        }
+        for (i, (code, path)) in status.changes.iter().enumerate() {
+            // Paths from git start at the top of the repository.
+            let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone());
+            let color = if code.contains('?') || code.contains('A') { p.green } else if code.contains('D') { p.red } else { p.yellow };
+            let name = path.rsplit('/').next().unwrap_or(path).to_string();
+            body = body.child(
+                row(("change", i), p)
+                    .child(div().w(px(18.)).text_color(color).child(code.replace("??", "U")))
+                    .child(name)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(path) = &found {
+                            this.open_diff(path.clone(), "HEAD".into(), cx);
+                        }
+                    })),
+            );
+        }
+        body = body
+            .child(div().flex_none().mx_1().mt_2().border_1().border_color(p.border).rounded_sm().bg(p.editor).child(Input::new(&self.commit_message).appearance(false)))
+            .child(
+                chip("commit", true, p)
+                    .mx_1()
+                    .mt_1()
+                    .justify_center()
+                    .h(px(26.))
+                    .child(icon(IconName::Check, p.green))
+                    .child("Commit this world")
+                    .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
+            )
+            .child(caption("History", p));
+        for (i, commit) in self.git.log.iter().enumerate() {
+            body = body.child(
+                row(("commit-row", i), p)
+                    .child(icon(IconName::GitCommitHorizontal, p.muted))
+                    .child(div().flex_1().overflow_hidden().child(commit.subject.clone()))
+                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone())),
+            );
+        }
+        body = body.child(caption("Branches", p));
+        for (i, branch) in status.branches.iter().enumerate() {
+            let on = *branch == status.branch;
+            body = body.child(row(("branch", i), p).child(icon(IconName::GitBranch, if on { p.accent } else { p.muted })).child(branch.clone()));
+        }
+        body
+    }
+}

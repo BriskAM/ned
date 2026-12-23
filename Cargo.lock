@@ -4275,14 +4275,7 @@ dependencies = [
  "gpui_platform",
  "ned-core",
  "notify 8.2.2",
-]
-
-[[package]]
-name = "ned-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "ned-core",
+ "serde_json",
 ]
 
 [[package]]

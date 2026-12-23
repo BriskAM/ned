@@ -1,5 +1,66 @@
+mod app;
+mod cli;
+mod theme;
+mod ui;
+
 use gpui_kit::*;
+use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-fn main() {}
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss]);
+
+/// Sent by a link in the reading view.
+#[derive(Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = ned, no_json)]
+pub struct OpenNote {
+    pub id: usize,
+    pub split: bool,
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if cli::is_command(args.first().map(String::as_str)) {
+        std::process::exit(cli::run(&args));
+    }
+    let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
+
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        theme::apply(cx);
+        cx.bind_keys([
+            KeyBinding::new("cmd-k", Search, None),
+            KeyBinding::new("cmd-p", Search, None),
+            KeyBinding::new("cmd-j", ToggleBottom, None),
+            KeyBinding::new("cmd-r", ToggleRight, None),
+            KeyBinding::new("cmd-b", ToggleLeft, None),
+            KeyBinding::new("cmd-\\", SplitRight, None),
+            KeyBinding::new("cmd-shift-\\", SplitDown, None),
+            KeyBinding::new("cmd-[", Back, None),
+            KeyBinding::new("cmd-]", Forward, None),
+            KeyBinding::new("cmd-w", CloseTab, None),
+            KeyBinding::new("cmd-o", OpenFolder, None),
+            KeyBinding::new("cmd-q", Quit, None),
+        ]);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.set_menus(vec![
+            Menu { name: "ned".into(), items: vec![MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Quit ned", Quit)], disabled: false },
+        ]);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(1440.), px(900.)), cx))),
+            titlebar: Some(gpui_kit::component::TitleBar::title_bar_options()),
+            ..Default::default()
+        };
+        let root = root.clone();
+        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| app::Ned::new(&root, window, cx))).detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+/// The folder to open with no argument: the sample world of this checkout.
+fn default_root() -> PathBuf {
+    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample-world");
+    if sample.is_dir() { sample } else { std::env::current_dir().unwrap_or_default() }
+}

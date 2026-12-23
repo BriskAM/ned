@@ -1,0 +1,531 @@
+//! The window state and what changes it. Drawing is in `ui`.
+
+use crate::theme::Palette;
+use crate::{Back, CloseTab, Dismiss, Forward, OpenFolder, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, ThemeMode};
+use gpui_kit::*;
+use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
+use ned_core::{Id, Kind, World, git};
+use notify::Watcher as _;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+#[derive(Clone, PartialEq)]
+pub enum Tab {
+    Note(PathBuf),
+    /// The word changes of one file since a commit.
+    Diff { path: PathBuf, rev: String, text: String },
+}
+
+#[derive(Default)]
+pub struct Pane {
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    pub back: Vec<Tab>,
+    pub forward: Vec<Tab>,
+}
+
+impl Pane {
+    pub fn tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+
+    fn show(&mut self, tab: Tab) {
+        match self.tabs.iter().position(|t| *t == tab) {
+            Some(i) => self.active = i,
+            None => {
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum RightMode {
+    Links,
+    Git,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scope {
+    File,
+    Project,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum BottomTab {
+    Terminal,
+    Timeline,
+    Travel,
+}
+
+/// What git says, read away from the UI thread.
+#[derive(Default)]
+pub struct GitData {
+    pub status: git::Status,
+    pub log: Vec<git::Commit>,
+    pub file_log: Vec<git::Commit>,
+    pub file_diff: String,
+    pub error: Option<String>,
+}
+
+pub struct Ned {
+    pub world: World,
+    pub panes: Vec<Pane>,
+    pub focused: usize,
+    pub vertical_split: bool,
+    pub expanded: HashSet<PathBuf>,
+    pub closed_groups: HashSet<Kind>,
+    pub filter: Option<Kind>,
+    pub show_left: bool,
+    pub show_right: bool,
+    pub show_bottom: bool,
+    pub right_mode: RightMode,
+    pub scope: Scope,
+    pub bottom: BottomTab,
+    pub search_open: bool,
+    pub search: Entity<InputState>,
+    pub selected: usize,
+    pub commit_message: Entity<InputState>,
+    pub git: GitData,
+    pub travel_from: Option<PathBuf>,
+    pub travel_to: Option<PathBuf>,
+    pub month: Option<String>,
+    pub terminal: Option<Entity<Terminal>>,
+    pub terminal_error: Option<String>,
+    pub focus: FocusHandle,
+    _watcher: Option<notify::RecommendedWatcher>,
+    _reload: Task<()>,
+    git_task: Option<Task<()>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Ned {
+    pub fn new(root: &Path, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let world = World::open(root).unwrap_or_else(|error| {
+            eprintln!("ned: {error:#}");
+            std::process::exit(2);
+        });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object"));
+        let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
+        let subscriptions = vec![
+            cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => {
+                    this.selected = 0;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { secondary, .. } => this.accept_search(*secondary, window, cx),
+                _ => {}
+            }),
+            cx.observe_window_appearance(window, |this, window, cx| {
+                crate::theme::apply(cx);
+                this.theme_terminal(cx);
+                window.refresh();
+            }),
+        ];
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+
+        let mut this = Ned {
+            world,
+            panes: vec![Pane::default()],
+            focused: 0,
+            vertical_split: false,
+            expanded: HashSet::new(),
+            closed_groups: [Kind::Reference, Kind::Map].into_iter().collect(),
+            filter: None,
+            show_left: true,
+            show_right: true,
+            show_bottom: true,
+            right_mode: RightMode::Links,
+            scope: Scope::File,
+            bottom: BottomTab::Terminal,
+            search_open: false,
+            search,
+            selected: 0,
+            commit_message,
+            git: GitData::default(),
+            travel_from: None,
+            travel_to: None,
+            month: None,
+            terminal: None,
+            terminal_error: None,
+            focus,
+            _watcher: None,
+            _reload: Task::ready(()),
+            git_task: None,
+            _subscriptions: subscriptions,
+        };
+        this.watch(cx);
+        let first = this
+            .world
+            .notes
+            .iter()
+            .find(|n| n.kind == Kind::Chapter)
+            .or_else(|| this.world.notes.first())
+            .map(|n| n.path.clone());
+        if let Some(path) = first {
+            this.open_tab(Tab::Note(path), cx);
+        }
+        this.start_terminal(window, cx);
+        this
+    }
+
+    pub fn palette(&self, cx: &App) -> Palette {
+        Palette::get(cx.theme().mode == ThemeMode::Dark)
+    }
+
+    pub fn pane(&self) -> &Pane {
+        &self.panes[self.focused]
+    }
+
+    /// The note of the focused tab.
+    pub fn current(&self) -> Option<Id> {
+        match self.pane().tab()? {
+            Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path),
+        }
+    }
+
+    pub fn open(&mut self, id: Id, cx: &mut Context<Self>) {
+        let path = self.world.note(id).path.clone();
+        self.open_tab(Tab::Note(path), cx);
+    }
+
+    /// Shows what changed in a file since `rev`.
+    pub fn open_diff(&mut self, path: PathBuf, rev: String, cx: &mut Context<Self>) {
+        let text = git::word_diff(&self.world.root, &rev, &path).unwrap_or_else(|e| e.to_string());
+        self.open_tab(Tab::Diff { path, rev, text }, cx);
+    }
+
+    pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let pane = &mut self.panes[self.focused];
+        if let Some(old) = pane.tab().cloned() {
+            if old != tab {
+                pane.back.push(old);
+                pane.forward.clear();
+            }
+        }
+        pane.show(tab);
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    fn step(&mut self, back: bool, cx: &mut Context<Self>) {
+        let pane = &mut self.panes[self.focused];
+        let next = if back { pane.back.pop() } else { pane.forward.pop() };
+        let Some(next) = next else { return };
+        if let Some(old) = pane.tab().cloned() {
+            if back { pane.forward.push(old) } else { pane.back.push(old) }
+        }
+        pane.show(next);
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    pub fn focus_pane(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.focused != index && index < self.panes.len() {
+            self.focused = index;
+            self.refresh_git(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn close_tab(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) {
+        let p = &mut self.panes[pane];
+        if index < p.tabs.len() {
+            p.tabs.remove(index);
+            if p.active >= index && p.active > 0 {
+                p.active -= 1;
+            }
+        }
+        if p.tabs.is_empty() && self.panes.len() > 1 {
+            self.panes.remove(pane);
+            self.focused = 0;
+        }
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    pub fn split(&mut self, vertical: bool, cx: &mut Context<Self>) {
+        self.vertical_split = vertical;
+        if self.panes.len() == 1 {
+            let mut pane = Pane::default();
+            if let Some(tab) = self.pane().tab().cloned() {
+                pane.show(tab);
+            }
+            self.panes.push(pane);
+            self.focused = 1;
+        }
+        cx.notify();
+    }
+
+    pub fn open_search(&mut self, prefix: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.selected = 0;
+        let prefix = prefix.to_string();
+        self.search.update(cx, |input, cx| {
+            input.set_value(prefix, window, cx);
+            input.focus(window, cx);
+        });
+        self.sync_terminal(cx);
+        cx.notify();
+    }
+
+    pub fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.focus.focus(window, cx);
+        self.sync_terminal(cx);
+        cx.notify();
+    }
+
+    /// Notes that match the search text, best first.
+    pub fn search_results(&self, cx: &App) -> Vec<Id> {
+        let value = self.search.read(cx).value();
+        let mut query = value.trim_start().to_lowercase();
+        let mut kind = None;
+        for (prefix, k) in [("c ", Kind::Person), ("l ", Kind::Place), ("e ", Kind::Event), ("o ", Kind::Object), ("p ", Kind::Plan)] {
+            if let Some(rest) = query.strip_prefix(prefix) {
+                kind = Some(k);
+                query = rest.to_string();
+                break;
+            }
+        }
+        let query = query.trim();
+        let mut hits: Vec<(u8, &str, Id)> = self
+            .world
+            .notes
+            .iter()
+            .filter(|n| kind.is_none_or(|k| n.kind == k))
+            .filter_map(|n| {
+                let title = n.title.to_lowercase();
+                let rank = if query.is_empty() || title.starts_with(query) {
+                    0
+                } else if title.contains(query) || n.aliases.iter().any(|a| a.to_lowercase().contains(query)) {
+                    1
+                } else if n.text.to_lowercase().contains(query) {
+                    2
+                } else {
+                    return None;
+                };
+                Some((rank, n.title.as_str(), n.id))
+            })
+            .collect();
+        hits.sort();
+        hits.into_iter().take(14).map(|h| h.2).collect()
+    }
+
+    pub fn accept_search(&mut self, split: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_open {
+            return;
+        }
+        let results = self.search_results(cx);
+        if let Some(&id) = results.get(self.selected) {
+            self.close_search(window, cx);
+            if split {
+                self.split(false, cx);
+            }
+            self.open(id, cx);
+        }
+    }
+
+    fn watch(&mut self, cx: &mut Context<Self>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event {
+                let note = |p: &PathBuf| p.extension().is_some_and(|e| e == "md" || e == "svg");
+                if !event.kind.is_access() && event.paths.iter().any(note) {
+                    let _ = tx.send(());
+                }
+            }
+        });
+        let Ok(mut watcher) = watcher else { return };
+        if watcher.watch(&self.world.root, notify::RecursiveMode::Recursive).is_err() {
+            return;
+        }
+        self._watcher = Some(watcher);
+        self._reload = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(200)).await;
+                if rx.try_recv().is_err() {
+                    continue;
+                }
+                while rx.try_recv().is_ok() {}
+                let Ok(root) = this.read_with(cx, |this, _| this.world.root.clone()) else { return };
+                let world = cx.background_spawn(async move { World::open(&root) }).await;
+                if let Ok(world) = world {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.world = world;
+                            this.refresh_git(cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        let root = self.world.root.clone();
+        let file = self.current().map(|id| self.world.note(id).path.clone());
+        self.git_task = Some(cx.spawn(async move |this, cx| {
+            let data = cx
+                .background_spawn(async move {
+                    let mut data = GitData::default();
+                    match git::status(&root) {
+                        Ok(status) => data.status = status,
+                        Err(error) => data.error = Some(error.to_string()),
+                    }
+                    data.log = git::log(&root, None).unwrap_or_default();
+                    if let Some(file) = file {
+                        data.file_log = git::log(&root, Some(&file)).unwrap_or_default();
+                        data.file_diff = git::word_diff(&root, "HEAD", &file).unwrap_or_default();
+                    }
+                    data
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.git = data;
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.commit_message.read(cx).value().trim().to_string();
+        if message.is_empty() {
+            return;
+        }
+        match git::commit_all(&self.world.root, &message) {
+            Ok(()) => self.commit_message.update(cx, |input, cx| input.set_value("", window, cx)),
+            Err(error) => self.git.error = Some(error.to_string()),
+        }
+        self.refresh_git(cx);
+    }
+
+    pub fn start_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.terminal.is_some() || std::env::var_os("NED_NO_TERMINAL").is_some() {
+            return;
+        }
+        // The shell in the panel can call `ned`, and the commands know the world.
+        let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+        let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
+        let command = format!(
+            "/bin/sh -c \"export NED_WORLD={} PATH={}:\\\"$PATH\\\"; exec {shell} -l\"",
+            quote(&self.world.root),
+            quote(&bin),
+        );
+        let mut options = TerminalOptions::new(command, self.world.root.clone());
+        options.focus_on_spawn = false;
+        options.quiet_login = true;
+        match Terminal::spawn(options, window, cx) {
+            Ok(terminal) => {
+                self.terminal = Some(terminal);
+                self.theme_terminal(cx);
+            }
+            Err(error) => self.terminal_error = Some(error),
+        }
+    }
+
+    fn theme_terminal(&mut self, cx: &mut Context<Self>) {
+        let p = self.palette(cx);
+        let colour = |c: Hsla| {
+            let c = Rgba::from(c);
+            TerminalColor::new((c.r * 255.) as u8, (c.g * 255.) as u8, (c.b * 255.) as u8)
+        };
+        let ansi: [u32; 16] = if p.dark {
+            [0x3b414d, 0xd07277, 0xa1c181, 0xdec184, 0x74ade8, 0xb477cf, 0x6eb4bf, 0xdce0e5, 0x525561, 0xd07277, 0xa1c181, 0xdec184, 0x74ade8, 0xb477cf, 0x6eb4bf, 0xfafafa]
+        } else {
+            [0x242529, 0xc0393f, 0x4f7d32, 0x9a6b00, 0x3b6fd4, 0x8a46a8, 0x2a7d89, 0x6d6e75, 0x52545a, 0xc0393f, 0x4f7d32, 0x9a6b00, 0x3b6fd4, 0x8a46a8, 0x2a7d89, 0x242529]
+        };
+        let palette = std::array::from_fn(|i| colour(rgb(ansi[i]).into()));
+        let theme = TerminalTheme::new(colour(p.editor), colour(p.text), palette);
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, _| {
+                let _ = terminal.update_theme(theme);
+            });
+        }
+    }
+
+    /// The terminal is a native layer, so it hides when something covers it.
+    pub fn sync_terminal(&mut self, cx: &mut Context<Self>) {
+        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open;
+        if let Some(terminal) = &self.terminal {
+            terminal.update(cx, |terminal, _| terminal.set_visible(visible));
+        }
+    }
+
+    pub fn set_bottom(&mut self, tab: BottomTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_bottom = true;
+        self.bottom = tab;
+        self.sync_terminal(cx);
+        if tab == BottomTab::Terminal {
+            if let Some(terminal) = self.terminal.clone() {
+                terminal.update(cx, |terminal, cx| terminal.focus(window, cx));
+            }
+        } else {
+            self.focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, _, cx| {
+                if let Ok(world) = World::open(&path) {
+                    this.world = world;
+                    this.panes = vec![Pane::default()];
+                    this.focused = 0;
+                    this.watch(cx);
+                    if let Some(id) = this.world.notes.first().map(|n| n.id) {
+                        this.open(id, cx);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Attaches the keyboard actions to the root element.
+    pub fn actions(&self, root: Div, cx: &mut Context<Self>) -> Div {
+        root.on_action(cx.listener(|this, _: &Search, window, cx| {
+            if this.search_open { this.close_search(window, cx) } else { this.open_search("", window, cx) }
+        }))
+        .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close_search(window, cx)))
+        .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {
+            if this.show_bottom {
+                this.show_bottom = false;
+                this.focus.focus(window, cx);
+                this.sync_terminal(cx);
+                cx.notify();
+            } else {
+                this.set_bottom(this.bottom, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ToggleRight, _, cx| {
+            this.show_right = !this.show_right;
+            cx.notify();
+        }))
+        .on_action(cx.listener(|this, _: &ToggleLeft, _, cx| {
+            this.show_left = !this.show_left;
+            cx.notify();
+        }))
+        .on_action(cx.listener(|this, _: &SplitRight, _, cx| this.split(false, cx)))
+        .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split(true, cx)))
+        .on_action(cx.listener(|this, _: &Back, _, cx| this.step(true, cx)))
+        .on_action(cx.listener(|this, _: &Forward, _, cx| this.step(false, cx)))
+        .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.focused, this.pane().active, cx)))
+        .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder(window, cx)))
+    }
+}
