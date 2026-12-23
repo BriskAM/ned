@@ -73,8 +73,10 @@ fn main() {
     });
 }
 
-/// The folder to open with no argument: the sample world of this checkout.
+/// The folder to open with no argument: the sample world, from the app bundle
+/// or from this checkout.
 fn default_root() -> PathBuf {
-    let sample = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample-world");
-    if sample.is_dir() { sample } else { std::env::current_dir().unwrap_or_default() }
+    let bundled = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/sample-world")));
+    let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sample-world");
+    bundled.into_iter().chain([checkout]).find(|p| p.is_dir()).unwrap_or_else(|| std::env::current_dir().unwrap_or_default())
 }
