@@ -60,14 +60,14 @@ fn command(args: &[String]) -> Result<i32, String> {
 
     match command {
         "check" => {
-            let checks = world.checks();
+            let checks = &world.checks;
             if as_json {
                 let list: Vec<_> = checks.iter().map(|c| json!({"check": c.title, "detail": c.detail, "file": world.note(c.note).path})).collect();
                 println!("{}", json!(list));
             } else if checks.is_empty() {
                 println!("No problems.");
             } else {
-                for c in &checks {
+                for c in checks {
                     println!("{}: {}", c.title, c.detail);
                 }
             }

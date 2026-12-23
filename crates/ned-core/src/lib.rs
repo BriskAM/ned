@@ -90,6 +90,17 @@ pub struct World {
     back: Vec<Vec<Edge>>,
     /// Name mentions in each note.
     pub mentions: Vec<Vec<names::Mention>>,
+    // Tables and results that are read once, when the world opens.
+    pub routes: Vec<travel::Route>,
+    pub modes: Vec<travel::Mode>,
+    pub scenes: Vec<travel::Scene>,
+    pub events: Vec<travel::Event>,
+    pub checks: Vec<Check>,
+    /// The text of each note in small letters, for search.
+    pub lower: Vec<String>,
+    /// For each chapter, the notes its text names. For each note, the chapters
+    /// that name it.
+    named: Vec<Vec<Id>>,
 }
 
 impl World {
@@ -131,9 +142,42 @@ impl World {
         }
 
         let by_name = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
-        let mut world = World { root, notes, by_name, out: Vec::new(), back: Vec::new(), mentions: Vec::new() };
+        let mut world = World {
+            root,
+            notes,
+            by_name,
+            out: Vec::new(),
+            back: Vec::new(),
+            mentions: Vec::new(),
+            routes: Vec::new(),
+            modes: Vec::new(),
+            scenes: Vec::new(),
+            events: Vec::new(),
+            checks: Vec::new(),
+            lower: Vec::new(),
+            named: Vec::new(),
+        };
+        world.lower = world.notes.iter().map(|n| n.text.to_lowercase()).collect();
         world.link();
+        world.routes = travel::routes(&world);
+        world.modes = travel::modes(&world);
+        world.scenes = travel::scenes(&world);
+        world.events = travel::events(&world);
         world.mentions = names::find_all(&world);
+        world.named = vec![Vec::new(); world.notes.len()];
+        for chapter in 0..world.notes.len() {
+            if world.notes[chapter].kind != Kind::Chapter {
+                continue;
+            }
+            let mut ids: Vec<Id> = world.mentions[chapter].iter().filter_map(|m| m.candidates.first().copied()).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            for &id in &ids {
+                world.named[id].push(chapter);
+            }
+            world.named[chapter] = ids;
+        }
+        world.checks = world.find_checks();
         Ok(world)
     }
 
@@ -199,25 +243,11 @@ impl World {
     pub fn neighbors(&self, id: Id) -> Vec<Edge> {
         let mut all = self.out[id].clone();
         // A chapter has no metadata, so the names in its text are its links.
-        let named = |chapter: Id| self.mentions[chapter].iter().filter_map(|m| m.candidates.first().copied());
-        let mut add = |to: Id, label: &str| {
-            if to != id && !all.iter().any(|a| a.to == to) {
-                all.push(Edge { to, label: label.into() });
-            }
-        };
-        if self.notes[id].kind == Kind::Chapter {
-            named(id).for_each(|to| add(to, "named"));
-        } else {
-            self.notes
-                .iter()
-                .filter(|n| n.kind == Kind::Chapter && named(n.id).any(|to| to == id))
-                .for_each(|n| add(n.id, "names it"));
-        }
-        for e in &self.back[id] {
-            if !all.iter().any(|a| a.to == e.to) {
-                all.push(e.clone());
-            }
-        }
+        let label = if self.notes[id].kind == Kind::Chapter { "named" } else { "names it" };
+        let mut seen: std::collections::HashSet<Id> = all.iter().map(|e| e.to).collect();
+        seen.insert(id);
+        all.extend(self.named[id].iter().filter(|to| seen.insert(**to)).map(|&to| Edge { to, label: label.into() }));
+        all.extend(self.back[id].iter().filter(|e| seen.insert(e.to)).cloned());
         all.sort_by(|a, b| (self.notes[a.to].kind, &self.notes[a.to].title).cmp(&(self.notes[b.to].kind, &self.notes[b.to].title)));
         all
     }
@@ -231,13 +261,8 @@ impl World {
     }
 
     /// Chapters whose text names this note.
-    pub fn seen_in(&self, id: Id) -> Vec<Id> {
-        self.notes
-            .iter()
-            .filter(|n| n.kind == Kind::Chapter)
-            .filter(|n| self.mentions[n.id].iter().any(|m| m.candidates.first() == Some(&id)))
-            .map(|n| n.id)
-            .collect()
+    pub fn seen_in(&self, id: Id) -> &[Id] {
+        if self.notes[id].kind == Kind::Chapter { &[] } else { &self.named[id] }
     }
 
     /// The note text with wiki links and name mentions turned into `ned:` links.

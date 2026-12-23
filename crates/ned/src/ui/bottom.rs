@@ -60,15 +60,15 @@ impl Ned {
 
     fn timeline(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let cal = ned_core::time::Calendar::of(&self.world);
-        let scenes = travel::scenes(&self.world);
+        let scenes = &self.world.scenes;
 
         // World time: when it happened.
         let mut happened: Vec<(i64, String, String, Id, Hsla)> = Vec::new();
-        for event in travel::events(&self.world) {
+        for event in &self.world.events {
             let at = cal.parse(&event.date).map_or(0, |d| cal.ordinal(d) * 1440);
-            happened.push((at, event.date, event.text, event.note, p.red));
+            happened.push((at, event.date.clone(), event.text.clone(), event.note, p.red));
         }
-        for scene in &scenes {
+        for scene in scenes {
             let Some(chapter) = scene.chapter else { continue };
             let clock = ned_core::time::clock(&scene.time).unwrap_or(0.0);
             let at = cal.parse(&scene.date).map_or(0, |d| cal.ordinal(d) * 1440 + (clock * 60.0) as i64);
@@ -76,9 +76,6 @@ impl Ned {
         }
         happened.sort_by_key(|h| h.0);
 
-        let line = |id: &'static str, title: &'static str| {
-            div().flex().items_stretch().gap_2().child(div().flex_none().w(px(96.)).py_2().text_xs().text_color(p.muted).child(title)).child(div().id(id).flex().flex_1().gap_2().overflow_x_scroll())
-        };
         let mut world_line = div().id("world-time").flex().flex_1().min_w_0().gap_2().overflow_x_scroll();
         for (i, (_, when, what, note, color)) in happened.into_iter().enumerate() {
             world_line = world_line.child(mark(("happened", i), when, what, color, p).on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))));
@@ -91,7 +88,6 @@ impl Ned {
             let title = self.world.note(chapter).title.clone();
             reading = reading.child(mark(("told", i), title, scene.name.clone(), p.green, p).on_click(cx.listener(move |this, _, _, cx| this.open(chapter, cx))));
         }
-        let _ = line;
         let labelled = |title: &'static str, marks: Stateful<Div>| {
             div().flex().flex_none().items_center().gap_2().child(div().flex_none().w(px(96.)).text_xs().text_color(p.muted).child(title)).child(marks)
         };
@@ -111,21 +107,22 @@ impl Ned {
     fn origin(&self) -> Option<Id> {
         let chosen = self.travel_from.as_ref().and_then(|p| self.world.find_path(p));
         let open = self.current().filter(|id| self.world.note(*id).kind == Kind::Place);
-        chosen.or(open).or_else(|| self.world.notes.iter().find(|n| n.kind == Kind::Place && !travel::routes(&self.world).is_empty()).map(|n| n.id))
+        chosen.or(open).or_else(|| self.world.notes.iter().find(|n| n.kind == Kind::Place && !self.world.routes.is_empty()).map(|n| n.id))
     }
 
     fn travel(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        let routes = travel::routes(&self.world);
-        let modes = travel::modes(&self.world);
+        let routes = &self.world.routes;
+        let modes = &self.world.modes;
         let Some(from) = self.origin().filter(|_| !routes.is_empty()) else {
             return div().p_3().text_color(p.muted).child("No routes table in this world.").into_any_element();
         };
+        let start = travel::routed_place(&self.world, routes, from);
         let places: Vec<Id> = self.world.notes.iter().filter(|n| n.kind == Kind::Place && routes.iter().any(|r| r.from == n.id || r.to == n.id)).map(|n| n.id).collect();
 
         let mut head = div().flex().flex_none().flex_wrap().items_center().gap_1().px_2().py_1().text_xs().child(div().text_color(p.muted).child("From"));
-        for (i, &place) in places.iter().enumerate() {
+        for (i, &place) in places.iter().take(12).enumerate() {
             let path = self.world.note(place).path.clone();
-            head = head.child(chip(("from", i), place == travel::routed_place(&self.world, &routes, from), p).child(self.world.note(place).title.clone()).on_click(cx.listener(move |this, _, _, cx| {
+            head = head.child(chip(("from", i), place == start, p).child(self.world.note(place).title.clone()).on_click(cx.listener(move |this, _, _, cx| {
                 this.travel_from = Some(path.clone());
                 this.travel_to = None;
                 cx.notify();
@@ -146,32 +143,33 @@ impl Ned {
         let cell = || div().flex_none().w(px(110.));
         let mut table = div().id("travel-table").flex_1().min_w_0().flex().flex_col().overflow_y_scroll().px_1();
         let mut header = div().flex().gap_1p5().px_2().text_xs().text_color(p.muted).child(div().flex_none().w(px(160.)).child("To"));
-        for mode in &modes {
+        for mode in modes {
             header = header.child(cell().child(mode.name.clone()));
         }
         table = table.child(header.child(cell().child("Fastest")));
 
         let target = self.travel_to.as_ref().and_then(|p| self.world.find_path(p));
-        for (i, &to) in places.iter().enumerate() {
-            if to == travel::routed_place(&self.world, &routes, from) {
-                continue;
-            }
+        // One search per mode, then the nearest places first.
+        let month = self.month.as_deref();
+        let by_mode: Vec<travel::Reach> = modes.iter().map(|m| travel::reach(&self.world, from, std::slice::from_ref(&m.name), month)).collect();
+        let any = travel::reach(&self.world, from, &[], month);
+        let mut to_each: Vec<(Option<f64>, Id)> = places.iter().filter(|&&to| to != start).map(|&to| (any.to(&self.world, to).map(|t| t.hours), to)).collect();
+        to_each.sort_by(|a, b| a.0.unwrap_or(f64::MAX).total_cmp(&b.0.unwrap_or(f64::MAX)));
+        for (i, (best, to)) in to_each.into_iter().take(60).enumerate() {
             let path = self.world.note(to).path.clone();
             let mut line = row(("to", i), p).when(target == Some(to), |d| d.bg(p.active)).child(div().flex_none().w(px(160.)).child(self.world.note(to).title.clone()));
-            for mode in &modes {
-                let only = [mode.name.clone()];
-                let text = travel::fastest(&self.world, from, to, &only, self.month.as_deref()).map_or("·".to_string(), |t| hours(t.hours));
+            for reach in &by_mode {
+                let text = reach.to(&self.world, to).map_or("·".to_string(), |t| hours(t.hours));
                 line = line.child(cell().text_color(p.muted).child(text));
             }
-            let best = travel::fastest(&self.world, from, to, &[], self.month.as_deref()).map_or("no route".to_string(), |t| hours(t.hours));
-            table = table.child(line.child(cell().child(best)).on_click(cx.listener(move |this, _, _, cx| {
+            table = table.child(line.child(cell().child(best.map_or("no route".to_string(), hours))).on_click(cx.listener(move |this, _, _, cx| {
                 this.travel_to = Some(path.clone());
                 cx.notify();
             })));
         }
 
         let mut detail = div().id("travel-legs").flex_none().w(px(270.)).flex().flex_col().overflow_y_scroll().border_l_1().border_color(p.border).px_1();
-        match target.and_then(|to| travel::fastest(&self.world, from, to, &[], self.month.as_deref()).map(|t| (to, t))) {
+        match target.and_then(|to| any.to(&self.world, to).map(|t| (to, t))) {
             Some((to, trip)) => {
                 detail = detail.child(caption(format!("To {}: {}, {} day(s)", self.world.note(to).title, hours(trip.hours), trip.days), p));
                 for leg in trip.legs {

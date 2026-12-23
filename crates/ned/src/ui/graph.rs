@@ -79,7 +79,8 @@ pub fn local(world: &World, centre: Id, p: Palette) -> AnyElement {
     }
     for a in 1..nodes.len() {
         for b in a + 1..nodes.len() {
-            if world.neighbors(nodes[a].id).iter().any(|e| e.to == nodes[b].id) {
+            let joined = |x: Id, y: Id| world.links_from(x).iter().any(|e| e.to == y);
+            if joined(nodes[a].id, nodes[b].id) || joined(nodes[b].id, nodes[a].id) {
                 edges.push((a, b));
             }
         }
@@ -87,9 +88,23 @@ pub fn local(world: &World, centre: Id, p: Palette) -> AnyElement {
     draw(world, nodes, edges, Some(centre), true, 250., p).into_any_element()
 }
 
-/// Every entry, placed by a simple force layout.
-pub fn whole(world: &World, current: Option<Id>, p: Palette) -> impl IntoElement {
-    let ids: Vec<Id> = world.notes.iter().filter(|n| !matches!(n.kind, Kind::Reference | Kind::Chapter)).map(|n| n.id).collect();
+/// The most linked entries of the world, and where each one sits.
+pub struct Layout {
+    ids: Vec<Id>,
+    at: Vec<(f32, f32)>,
+    edges: Vec<(usize, usize)>,
+}
+
+/// Above this many entries the picture stops being readable, and slow.
+const MOST: usize = 140;
+
+/// A simple force layout. It is computed once for each version of the world.
+pub fn layout(world: &World) -> Layout {
+    let mut ids: Vec<Id> = world.notes.iter().filter(|n| !matches!(n.kind, Kind::Reference | Kind::Chapter)).map(|n| n.id).collect();
+    if ids.len() > MOST {
+        ids.sort_by_key(|&id| std::cmp::Reverse(world.links_from(id).len() + world.links_to(id).len()));
+        ids.truncate(MOST);
+    }
     let mut edges = Vec::new();
     for (a, &id) in ids.iter().enumerate() {
         for edge in world.links_from(id) {
@@ -143,6 +158,10 @@ pub fn whole(world: &World, current: Option<Id>, p: Palette) -> impl IntoElement
     };
     let xs = fit(at.iter().map(|a| a.0).collect());
     let ys = fit(at.iter().map(|a| a.1).collect());
-    let nodes = ids.iter().enumerate().map(|(i, &id)| Node { id, at: (xs[i], ys[i]) }).collect();
-    draw(world, nodes, edges, current, ids.len() <= 14, 320., p)
+    Layout { at: xs.into_iter().zip(ys).collect(), ids, edges }
+}
+
+pub fn whole(world: &World, layout: &Layout, current: Option<Id>, p: Palette) -> impl IntoElement {
+    let nodes = layout.ids.iter().zip(&layout.at).map(|(&id, &at)| Node { id, at }).collect();
+    draw(world, nodes, layout.edges.clone(), current, layout.ids.len() <= 14, 320., p)
 }

@@ -119,6 +119,18 @@ pub fn run(window: AnyWindowHandle, ned: Entity<Ned>, out: PathBuf, cx: &mut App
     cx.spawn(async move |cx| {
         let pause = |cx: &AsyncApp| cx.background_executor().timer(Duration::from_millis(900));
         pause(cx).await;
+        let _ = window.update(cx, |_, window, cx| {
+            // The second draw is what a scroll or a key press costs.
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let start = std::time::Instant::now();
+            let loops: u32 = std::env::var("NED_LOOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+            for _ in 0..loops {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            }
+            eprintln!("shot frame: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(loops));
+        });
         check_input(window, &ned, &out, cx).await;
         for (name, step) in STEPS {
             let _ = window.update(cx, |_, window, cx| {

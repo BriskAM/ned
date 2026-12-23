@@ -89,8 +89,7 @@ fn settle(world: &World, id: Id, mentions: &mut [Mention]) {
         return;
     }
     // People listed by the scene table for each scene of this chapter.
-    let scenes = crate::travel::scenes(world);
-    let rows: Vec<&crate::travel::Scene> = scenes.iter().filter(|s| s.chapter == Some(id)).collect();
+    let rows: Vec<&crate::travel::Scene> = world.scenes.iter().filter(|s| s.chapter == Some(id)).collect();
     let breaks: Vec<usize> = note.text.match_indices("\n---").map(|(i, _)| i).collect();
 
     for i in 0..mentions.len() {

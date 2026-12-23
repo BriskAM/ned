@@ -1,6 +1,8 @@
 //! Travel times over the routes of the world, plus the scene and event tables.
 
 use crate::{Id, World, md, time};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 #[derive(Debug, Clone)]
 pub struct Route {
@@ -181,61 +183,78 @@ pub fn routed_place(world: &World, routes: &[Route], mut place: Id) -> Id {
     place
 }
 
-/// The fastest trip. `only` limits the modes (empty means all). `month` drops
-/// routes that are closed then.
-pub fn fastest(world: &World, from: Id, to: Id, only: &[String], month: Option<&str>) -> Option<Trip> {
-    let routes = routes(world);
-    let modes: Vec<Mode> = modes(world)
-        .into_iter()
+/// Every fastest trip from one place. Build it once, then ask for each place.
+pub struct Reach {
+    from: Id,
+    best: Vec<f64>,
+    via: Vec<Option<(Leg, f64)>>,
+}
+
+impl Reach {
+    pub fn to(&self, world: &World, to: Id) -> Option<Trip> {
+        let to = routed_place(world, &world.routes, to);
+        if !self.best[to].is_finite() {
+            return None;
+        }
+        let mut legs = Vec::new();
+        let mut at = to;
+        let mut days = 0.0;
+        while at != self.from {
+            let (leg, share) = self.via[at].clone()?;
+            at = leg.from;
+            days += share;
+            legs.push(leg);
+        }
+        legs.reverse();
+        Some(Trip { hours: self.best[to], days: (days - 1e-9_f64).ceil().max(0.0) as u32, legs })
+    }
+}
+
+/// `only` limits the modes (empty means all). `month` drops routes that are
+/// closed then.
+pub fn reach(world: &World, from: Id, only: &[String], month: Option<&str>) -> Reach {
+    let modes: Vec<&Mode> = world
+        .modes
+        .iter()
         .filter(|m| only.is_empty() || only.iter().any(|o| o.eq_ignore_ascii_case(&m.name)))
         .collect();
-    let from = routed_place(world, &routes, from);
-    let to = routed_place(world, &routes, to);
+    let from = routed_place(world, &world.routes, from);
 
     let n = world.notes.len();
+    let mut next_to: Vec<Vec<(Id, &Route)>> = vec![Vec::new(); n];
+    for r in &world.routes {
+        if month.is_some_and(|m| r.closed.iter().any(|c| c.eq_ignore_ascii_case(m))) {
+            continue;
+        }
+        next_to[r.from].push((r.to, r));
+        next_to[r.to].push((r.from, r));
+    }
     let mut best = vec![f64::INFINITY; n];
     let mut via: Vec<Option<(Leg, f64)>> = vec![None; n];
-    let mut done = vec![false; n];
     best[from] = 0.0;
-    // The world is small, so a plain scan for the nearest node is enough.
-    while let Some(at) = (0..n).filter(|i| !done[*i] && best[*i].is_finite()).min_by(|a, b| best[*a].total_cmp(&best[*b])) {
-        if at == to {
-            break;
+    // Times are kept in whole milliseconds in the queue, so they sort.
+    let key = |hours: f64| Reverse((hours * 3_600_000.0).round() as u64);
+    let mut queue = BinaryHeap::from([(key(0.0), from)]);
+    while let Some((when, at)) = queue.pop() {
+        if when != key(best[at]) {
+            continue;
         }
-        done[at] = true;
-        for r in &routes {
-            if month.is_some_and(|m| r.closed.iter().any(|c| c.eq_ignore_ascii_case(m))) {
-                continue;
-            }
-            let next = if r.from == at {
-                r.to
-            } else if r.to == at {
-                r.from
-            } else {
-                continue;
-            };
+        for &(next, r) in &next_to[at] {
             for mode in modes.iter().filter(|m| m.ways.contains(&r.way)) {
                 let hours = r.km / mode.speed;
                 if best[at] + hours < best[next] {
                     best[next] = best[at] + hours;
                     let leg = Leg { from: at, to: next, mode: mode.name.clone(), km: r.km, hours };
                     via[next] = Some((leg, hours / mode.hours_per_day));
+                    queue.push((key(best[next]), next));
                 }
             }
         }
     }
-    if !best[to].is_finite() {
-        return None;
-    }
-    let mut legs = Vec::new();
-    let mut at = to;
-    let mut days = 0.0;
-    while at != from {
-        let (leg, share) = via[at].clone()?;
-        at = leg.from;
-        days += share;
-        legs.push(leg);
-    }
-    legs.reverse();
-    Some(Trip { hours: best[to], days: (days - 1e-9_f64).ceil().max(0.0) as u32, legs })
+    Reach { from, best, via }
+}
+
+/// The fastest trip between two places.
+pub fn fastest(world: &World, from: Id, to: Id, only: &[String], month: Option<&str>) -> Option<Trip> {
+    reach(world, from, only, month).to(world, to)
 }

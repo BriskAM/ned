@@ -61,7 +61,7 @@ fn travel_times() {
 #[test]
 fn checks() {
     let w = world();
-    let mut got: Vec<_> = w.checks().into_iter().map(|c| c.title).collect();
+    let mut got: Vec<_> = w.checks.iter().map(|c| c.title).collect();
     got.sort();
-    assert_eq!(got, ["Broken link", "Date conflict", "Impossible travel", "No links", "One-way relation"], "{:#?}", w.checks());
+    assert_eq!(got, ["Broken link", "Date conflict", "Impossible travel", "No links", "One-way relation"], "{:#?}", w.checks);
 }

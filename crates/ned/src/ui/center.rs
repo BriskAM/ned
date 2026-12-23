@@ -14,9 +14,17 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// A note made ready for the reading view.
+#[derive(Clone)]
+pub struct Page {
+    text: SharedString,
+    cards: Arc<HashMap<String, Peek>>,
+    dark: bool,
+}
+
 /// What the hover card shows for one link.
 #[derive(Clone)]
-struct Peek {
+pub struct Peek {
     title: SharedString,
     kind: SharedString,
     lines: Vec<SharedString>,
@@ -158,28 +166,42 @@ impl Ned {
             .child(div().flex_1().min_h_0().child(body))
     }
 
-    fn reading_view(&self, pane: usize, id: Id, p: Palette) -> impl IntoElement {
+    /// The linked text and hover cards of a note, built once for each load.
+    fn page(&self, id: Id, p: Palette) -> Page {
+        if let Some(page) = self.pages.borrow().get(&id).filter(|page| page.dark == p.dark) {
+            return page.clone();
+        }
         let note = self.world.note(id);
         let mut cards = HashMap::new();
         for link in &note.parsed.links {
             if let Some(to) = self.world.find(&link.target) {
-                cards.insert(format!("ned:{to}"), peek(&self.world, to, None, p));
+                cards.entry(format!("ned:{to}")).or_insert_with(|| peek(&self.world, to, None, p));
             }
         }
         for mention in &self.world.mentions[id] {
-            if let Some(&to) = mention.candidates.first() {
-                let mut card = peek(&self.world, to, mention.reason, p);
-                if mention.reason.is_none() && mention.candidates.len() > 1 {
-                    let others: Vec<_> = mention.candidates.iter().map(|c| self.world.note(*c).title.clone()).collect();
-                    card.lines.push(format!("This name fits {}.", others.join(" and ")).into());
-                }
-                cards.insert(format!("ned:{to}"), card);
+            let Some(&to) = mention.candidates.first() else { continue };
+            let url = format!("ned:{to}");
+            if cards.contains_key(&url) && mention.candidates.len() == 1 {
+                continue;
             }
+            let mut card = peek(&self.world, to, mention.reason, p);
+            if mention.reason.is_none() && mention.candidates.len() > 1 {
+                let others: Vec<_> = mention.candidates.iter().map(|c| self.world.note(*c).title.clone()).collect();
+                card.lines.push(format!("This name fits {}.", others.join(" and ")).into());
+            }
+            cards.insert(url, card);
         }
-        let cards = Arc::new(cards);
+        let page = Page { text: self.world.linked_markdown(id).into(), cards: Arc::new(cards), dark: p.dark };
+        self.pages.borrow_mut().insert(id, page.clone());
+        page
+    }
+
+    fn reading_view(&self, pane: usize, id: Id, p: Palette) -> impl IntoElement {
+        let note = self.world.note(id);
+        let Page { text, cards, .. } = self.page(id, p);
         let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
 
-        let view = TextView::markdown(("read", pane * 100_000 + id), self.world.linked_markdown(id))
+        let view = TextView::markdown(("read", pane * 100_000 + id), text)
             .selectable(true)
             .scrollable(true)
             .image_source(move |uri| {

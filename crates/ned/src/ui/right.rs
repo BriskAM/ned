@@ -9,6 +9,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use ned_core::{Check, Id, Kind};
 
+/// A panel list longer than this is not read, and costs time on each frame.
+const MOST_ROWS: usize = 50;
+
 /// A `git diff --word-diff=plain` text, with old words struck and new words green.
 pub fn diff_text(text: &str, p: Palette) -> Div {
     let mut block = div().flex().flex_col().gap_0p5();
@@ -117,25 +120,30 @@ impl Ned {
         };
         let mut body = body.child(graph::local(&self.world, id, p)).child(caption("Links", p));
         let links = self.world.neighbors(id).into_iter().filter(|e| !matches!(self.world.note(e.to).kind, Kind::Reference | Kind::Chapter));
-        for (i, edge) in links.enumerate() {
+        let links: Vec<_> = links.collect();
+        let more = links.len().saturating_sub(MOST_ROWS);
+        for (i, edge) in links.into_iter().take(MOST_ROWS).enumerate() {
             let label = if edge.label == "link" || edge.label == "named" { String::new() } else { edge.label };
             body = body.child(self.note_row(("neighbor", i), edge.to, label, p, cx));
+        }
+        if more > 0 {
+            body = body.child(div().flex_none().px_2().text_xs().text_color(p.muted).child(format!("and {more} more")));
         }
         let seen = self.world.seen_in(id);
         if !seen.is_empty() {
             body = body.child(caption("Seen in", p));
-            for (i, chapter) in seen.into_iter().enumerate() {
+            for (i, &chapter) in seen.iter().take(MOST_ROWS).enumerate() {
                 let count = self.world.mentions[chapter].iter().filter(|m| m.candidates.first() == Some(&id)).count();
                 body = body.child(self.note_row(("seen", i), chapter, format!("{count}×"), p, cx));
             }
         }
-        let checks = self.world.checks().into_iter().filter(|c| c.note == id).collect();
+        let checks = self.world.checks.iter().filter(|c| c.note == id).cloned().collect();
         self.check_rows(body, checks, p, cx)
     }
 
     fn links_project(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let body = body.child(graph::whole(&self.world, self.current(), p));
-        self.check_rows(body, self.world.checks(), p, cx)
+        let body = body.child(graph::whole(&self.world, &self.layout, self.current(), p));
+        self.check_rows(body, self.world.checks.iter().take(100).cloned().collect(), p, cx)
     }
 
     fn git_error(&self, body: Stateful<Div>, p: Palette) -> Stateful<Div> {

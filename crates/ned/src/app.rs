@@ -74,6 +74,9 @@ pub struct GitData {
 
 pub struct Ned {
     pub world: World,
+    /// The world graph, placed once for each load.
+    pub layout: crate::ui::graph::Layout,
+    pub pages: std::cell::RefCell<std::collections::HashMap<Id, crate::ui::center::Page>>,
     pub panes: Vec<Pane>,
     pub focused: usize,
     pub vertical_split: bool,
@@ -130,6 +133,8 @@ impl Ned {
         focus.focus(window, cx);
 
         let mut this = Ned {
+            pages: Default::default(),
+            layout: crate::ui::graph::layout(&world),
             world,
             panes: vec![Pane::default()],
             focused: 0,
@@ -305,7 +310,7 @@ impl Ned {
                     0
                 } else if title.contains(query) || n.aliases.iter().any(|a| a.to_lowercase().contains(query)) {
                     1
-                } else if n.text.to_lowercase().contains(query) {
+                } else if self.world.lower[n.id].contains(query) {
                     2
                 } else {
                     return None;
@@ -354,11 +359,17 @@ impl Ned {
                 }
                 while rx.try_recv().is_ok() {}
                 let Ok(root) = this.read_with(cx, |this, _| this.world.root.clone()) else { return };
-                let world = cx.background_spawn(async move { World::open(&root) }).await;
-                if let Ok(world) = world {
+                let world = cx
+                    .background_spawn(async move {
+                        World::open(&root).map(|world| (crate::ui::graph::layout(&world), world))
+                    })
+                    .await;
+                if let Ok((layout, world)) = world {
                     if this
                         .update(cx, |this, cx| {
                             this.world = world;
+                            this.layout = layout;
+                            this.pages.borrow_mut().clear();
                             this.refresh_git(cx);
                             cx.notify();
                         })
@@ -485,7 +496,9 @@ impl Ned {
             let Some(path) = paths.into_iter().next() else { return };
             let _ = this.update_in(cx, |this, _, cx| {
                 if let Ok(world) = World::open(&path) {
+                    this.layout = crate::ui::graph::layout(&world);
                     this.world = world;
+                    this.pages.borrow_mut().clear();
                     this.panes = vec![Pane::default()];
                     this.focused = 0;
                     this.watch(cx);

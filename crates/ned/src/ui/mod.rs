@@ -1,8 +1,8 @@
 //! The window: title bar, three columns, bottom panel, status bar and search.
 
 mod bottom;
-mod center;
-mod graph;
+pub mod center;
+pub mod graph;
 mod left;
 mod right;
 
@@ -124,7 +124,7 @@ impl Ned {
                 cx.notify();
             })));
         }
-        let problems = self.world.checks().len();
+        let problems = self.world.checks.len();
         bar = bar.child(div().flex_1()).child(
             chip("problems", false, p)
                 .child(icon(IconName::TriangleAlert, if problems > 0 { p.yellow } else { p.muted }))

@@ -14,7 +14,7 @@ const FAMILY: [&str; 6] = ["brother", "sister", "sibling", "twin", "cousin", "sp
 const MUTUAL: [&str; 3] = ["friend", "rival", "ally"];
 
 impl World {
-    pub fn checks(&self) -> Vec<Check> {
+    pub(crate) fn find_checks(&self) -> Vec<Check> {
         let mut out = Vec::new();
         let name = |id: Id| self.note(id).title.as_str();
 
@@ -51,7 +51,7 @@ impl World {
         }
 
         let cal = time::Calendar::of(self);
-        for event in travel::events(self) {
+        for event in &self.events {
             let Some(when) = cal.parse(&event.date) else { continue };
             for person in &event.who {
                 let born = self.note(*person).parsed.fields.iter().find(|f| f.key.eq_ignore_ascii_case("Born"));
@@ -69,7 +69,7 @@ impl World {
 
         // The hour of each scene since the start of year 0.
         let mut stops: Vec<(Id, f64, Id, String)> = Vec::new();
-        for scene in travel::scenes(self) {
+        for scene in &self.scenes {
             let (Some(date), Some(clock), Some(place)) = (cal.parse(&scene.date), time::clock(&scene.time), scene.place) else {
                 continue;
             };
