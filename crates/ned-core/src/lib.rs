@@ -7,6 +7,7 @@ pub mod front;
 pub mod git;
 pub mod md;
 pub mod names;
+pub mod templates;
 pub mod time;
 pub mod travel;
 mod checks;
@@ -55,6 +56,21 @@ impl Kind {
             "maps" => Kind::Map,
             "reference" => Kind::Reference,
             "manuscript" | "drafts" | "chapters" => Kind::Chapter,
+            _ => Kind::Note,
+        }
+    }
+
+    /// The kind that the `type` of a note header names.
+    pub fn from_type(word: &str) -> Kind {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "person" | "character" => Kind::Person,
+            "place" | "location" => Kind::Place,
+            "object" | "item" => Kind::Object,
+            "lore" => Kind::Lore,
+            "plan" | "plot" => Kind::Plan,
+            "chapter" => Kind::Chapter,
+            "map" => Kind::Map,
+            "reference" => Kind::Reference,
             _ => Kind::Note,
         }
     }
@@ -169,6 +185,9 @@ impl World {
         let mut notes = Vec::new();
         for view::Source { path, title, kind, text, from_alternate } in sources {
             let parsed = md::parse(&text);
+            // A `type` in the header says the kind, wherever the file is.
+            let typed = front::split(&text).and_then(|(yaml, _)| front::fields(yaml).into_iter().find(|f| f.key.eq_ignore_ascii_case("type")));
+            let kind = typed.map(|f| Kind::from_type(&f.value)).filter(|k| *k != Kind::Note).unwrap_or(kind);
             let aliases = parsed
                 .fields
                 .iter()

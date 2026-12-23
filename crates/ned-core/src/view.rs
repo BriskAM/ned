@@ -39,7 +39,7 @@ pub struct Rules {
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { never_open: vec!["archive".into(), "tools".into()], alternates: "alts".into(), checks_off: Vec::new(), note_suffixes: vec!["Non-Canon".into(), "Notes".into()], needs_scene: false }
+        Rules { never_open: vec!["archive".into(), "tools".into(), "templates".into(), "guide".into()], alternates: "alts".into(), checks_off: Vec::new(), note_suffixes: vec!["Non-Canon".into(), "Notes".into()], needs_scene: false }
     }
 }
 

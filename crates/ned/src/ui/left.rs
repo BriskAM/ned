@@ -4,6 +4,7 @@ use super::{caption, chip, icon, icon_button, kind_icon, menu, menu_row, row, ta
 use crate::app::{BottomTab, Ned};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use std::ops::Range;
@@ -138,7 +139,11 @@ impl Ned {
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
         }
-        head.child(div().flex_1()).child(icon_button("filter-menu", IconName::ListFilter, self.filter_menu, p).on_click(cx.listener(|this, _, _, cx| {
+        head.child(div().flex_1()).child(icon_button("new-menu", IconName::Plus, self.new_menu, p).on_click(cx.listener(|this, _, _, cx| {
+            this.new_menu = !this.new_menu;
+            this.filter_menu = false;
+            cx.notify();
+        }))).child(icon_button("filter-menu", IconName::ListFilter, self.filter_menu, p).on_click(cx.listener(|this, _, _, cx| {
             this.filter_menu = !this.filter_menu;
             cx.notify();
         })))
@@ -190,6 +195,25 @@ impl Ned {
             .into_any_element()
     }
 
+    /// The templates to make a new note from.
+    fn new_menu(&self, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut list = menu(p).id("templates").top(rems(30. / 14.)).right(rems(4. / 14.)).max_h(rems(420. / 14.)).overflow_y_scroll().child(caption("New from template", p).pt_1());
+        for (i, name) in ned_core::templates::names(&self.world.root).into_iter().enumerate() {
+            list = list.child(menu_row(("template", i), false, p).child(name.clone()).on_click(cx.listener(move |this, _, window, cx| {
+                this.new_menu = false;
+                this.naming = Some(name.clone());
+                this.name_input.update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+            })));
+        }
+        list.on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+            if event.position.y > px(70. * crate::theme::scale()) || event.position.x > px(440. * crate::theme::scale()) {
+                this.new_menu = false;
+                cx.notify();
+            }
+        }))
+    }
+
     pub(super) fn left(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.tree_items();
         let list = uniform_list(
@@ -208,8 +232,19 @@ impl Ned {
             .flex_col()
             .bg(p.panel)
             .child(self.tree_head(p, cx))
+            .children(self.naming.as_ref().map(|template| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(div().text_xs().text_color(p.muted).child(format!("New {}", template.to_lowercase())))
+                    .child(Input::new(&self.name_input).appearance(false))
+            }))
             .child(div().flex_1().min_h_0().p_1().child(list))
             .when(self.filter_menu, |d| d.child(self.filter_menu(p, cx)))
+            .when(self.new_menu, |d| d.child(self.new_menu(p, cx)))
     }
 
     fn tree_row(&self, i: usize, item: &Item, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {

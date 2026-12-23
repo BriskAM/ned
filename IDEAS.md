@@ -64,7 +64,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Idea | State |
 |---|---|
 | Rename a note and repair every link to it | done (command line) |
-| Edit mode in the app (cmd-e), then save | open |
+| Edit mode in the app (cmd-e), then save | done |
 | Real map view: click a pin, see travel from it | open |
 | Save a view (grouping, tag filter, open tabs) with a name | open |
 | "Who knows what at chapter N" view from the Knows lists | open |
@@ -75,3 +75,8 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | YAML headers | done |
 | Search the names of all files with ⌘K | open |
 | Zoom the terminal with the UI | open |
+| Edit files, with raw Markdown and highlighting | done |
+| Keep the app light: highlight only Markdown, Python and config files | done |
+| Custom calendars | done |
+| A templates folder with standard files that the app knows | done |
+| Docs for agents on what is computed from the files | done: `guide/` |

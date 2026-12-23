@@ -337,3 +337,45 @@ fn a_yaml_header_gives_facts_links_and_tags() {
     assert_eq!(ned_core::with_tags("---\nage: 1\n---\nText.\n", &["a".to_string()]), "---\nage: 1\ntags: [a]\n---\nText.\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_custom_calendar_has_leap_days_eras_and_weeks() {
+    use ned_core::time::Calendar;
+    let dir = std::env::temp_dir().join(format!("ned-calendar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let table = "| Month | Days | Leap days | Every |\n|---|---|---|---|\n| First Frost | 20 | | |\n| Midnight | 1 | 1 | 4 |\n| Thaw | 40 | | |\n\n| Weekday |\n|---|\n| Oneday |\n| Twoday |\n\n| Era | First year |\n|---|---|\n| SA | 1001 |\n| before the fall | before |\n";
+    std::fs::write(dir.join("Calendar.md"), table).unwrap();
+    let cal = Calendar::of(&World::open(&dir).unwrap());
+    let date = |t: &str| cal.parse(t).unwrap();
+    assert_eq!(date("14th First Frost 3 SA"), date("First Frost 14, 1003"));
+    assert_eq!(date("Twoday 2 Midnight 4").day, Some(2));
+    assert_eq!(date("12 before the fall").year, -12);
+    let days = |a: &str, b: &str| cal.ordinal(date(b)) - cal.ordinal(date(a));
+    assert_eq!(days("1 First Frost 3", "1 First Frost 4"), 61);
+    assert_eq!(days("1 First Frost 4", "1 First Frost 5"), 62);
+    assert_eq!(cal.weekday(date("1 First Frost 1")), Some("Oneday"));
+    assert_eq!(cal.weekday(date("2 First Frost 1")), Some("Twoday"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_note_from_a_template_has_its_kind() {
+    use ned_core::templates;
+    let dir = std::env::temp_dir().join(format!("ned-template-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("templates/Ship.md"), "---\ntype: object\n---\n\n# {{name}}\n").unwrap();
+    assert_eq!(templates::names(&dir), ["Ship"]);
+    let path = templates::create(&dir, "Ship", "The Heron").unwrap();
+    assert!(path.ends_with("objects/The Heron.md"));
+    assert!(templates::create(&dir, "Ship", "The Heron").is_err());
+    templates::create(&dir, "Character", "Ada").unwrap();
+    let w = World::open(&dir).unwrap();
+    assert_eq!(w.notes.len(), 2, "templates are not notes");
+    assert_eq!(w.note(w.find("Ada").unwrap()).kind, ned_core::Kind::Person);
+    for (_, body) in templates::STANDARD {
+        assert!(body.contains("type: ") && body.contains("# {{name}}"));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

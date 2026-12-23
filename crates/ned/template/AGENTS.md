@@ -2,6 +2,9 @@
 
 Plain Markdown files. Read and search them with your own tools.
 
+To make a file, copy one from `templates/`. To learn what is computed from the files (dates,
+travel, timeline, checks, views), read `guide/`.
+
 ## Where things are
 
 | Folder | What it holds |
@@ -39,7 +42,7 @@ out of git.
 |---|---|
 | From, To, Distance, Way, Closed | Routes, in kilometres |
 | Mode, Speed (km/h), Hours per day, Ways | Travel modes |
-| Month, Days | The calendar |
+| Month, Days | The calendar. See `guide/Calendar.md` |
 | Month, Everyday name, Season | A calendar with months of 30 days |
 | Date, Event, Who, Where | History |
 | When, What happened | History of one note. `Age 14` counts from the birth year |

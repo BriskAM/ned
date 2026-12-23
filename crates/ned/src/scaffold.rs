@@ -1,18 +1,20 @@
 //! New worlds and new notes. An existing file is never written over.
 
-use ned_core::Kind;
+use ned_core::{Kind, templates};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub const FORMATS: &str = include_str!("../template/AGENTS.md");
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 9] = [
     ("AGENTS.md", FORMATS),
+    ("guide/Calendar.md", include_str!("../template/guide/Calendar.md")),
+    ("guide/Travel and time.md", include_str!("../template/guide/Travel and time.md")),
+    ("guide/Checks.md", include_str!("../template/guide/Checks.md")),
+    ("guide/Alternates and reader view.md", include_str!("../template/guide/Alternates and reader view.md")),
+    ("guide/Templates.md", include_str!("../template/guide/Templates.md")),
     ("world/reference/Calendar.md", include_str!("../template/Calendar.md")),
-    ("world/reference/Routes.md", include_str!("../template/Routes.md")),
-    ("world/reference/Travel Modes.md", include_str!("../template/Travel Modes.md")),
     ("world/reference/Timeline.md", include_str!("../template/Timeline.md")),
-    ("world/reference/Tags.md", include_str!("../template/Tags.md")),
     ("rules/Writing.md", include_str!("../template/Writing.md")),
 ];
 
@@ -42,23 +44,23 @@ pub fn init(root: &Path) -> Result<Vec<PathBuf>, String> {
             made.push(path);
         }
     }
+    for (name, text) in templates::STANDARD {
+        let path = root.join(templates::FOLDER).join(format!("{name}.md"));
+        if write_new(&path, text)? {
+            made.push(path);
+        }
+    }
     Ok(made)
 }
 
 pub fn new_note(root: &Path, kind: Kind, name: &str) -> Result<PathBuf, String> {
-    if name.contains(['/', '\\', '[', ']', '|', '#']) || name.starts_with('.') {
-        return Err(format!("{name} has a character that a file name or link cannot have"));
-    }
-    let (folder, body) = match kind {
-        Kind::Person => ("characters", "- Born: \n- Home: \n- Tags: \n\n## Summary\n\n## Backstory\n"),
-        Kind::Place => ("places", "- Part of: \n- Tags: \n\n## Summary\n"),
-        Kind::Object => ("objects", "- Kept at: \n- Tags: \n\n## Summary\n"),
-        Kind::Lore => ("lore", "## Summary\n"),
-        Kind::Plan => ("plans", "- People: \n- Places: \n- Objects: \n\n## Open questions\n"),
+    let template = match kind {
+        Kind::Person => "Character",
+        Kind::Place => "Place",
+        Kind::Object => "Object",
+        Kind::Lore => "Lore",
+        Kind::Plan => "Plan",
         _ => return Err("ned new makes a person, place, object, lore or plan".into()),
     };
-    // A world keeps its notes in `world/`. A plain folder gets them at the top.
-    let base = if root.join("world").is_dir() { root.join("world") } else { root.to_path_buf() };
-    let path = base.join(folder).join(format!("{name}.md"));
-    if write_new(&path, &format!("# {name}\n\n{body}"))? { Ok(path) } else { Err(format!("{} is there already", path.display())) }
+    templates::create(root, template, name)
 }

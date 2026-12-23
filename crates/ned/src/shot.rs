@@ -99,6 +99,75 @@ async fn check_input(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path
     eprintln!("shot popups left: {}", ned.read_with(cx, |ned, _| ned.popups.len()));
 }
 
+/// Types into a file, saves it, and changes it from outside. It writes to the
+/// world, so it only runs on a copy, when asked.
+async fn check_editing(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path, cx: &mut gpui_kit::AsyncApp) {
+    if std::env::var_os("NED_EDIT").is_none() {
+        return;
+    }
+    let wait = |cx: &gpui_kit::AsyncApp| cx.background_executor().timer(std::time::Duration::from_millis(900));
+    let file = ned.read_with(cx, |ned, _| ned.world.root.join("extras/tide_table.py"));
+    let report = |what: &str, cx: &mut gpui_kit::AsyncApp| {
+        let (dirty, stale) = ned.read_with(cx, |ned, _| (ned.dirty(&file), ned.docs.get(&file).is_some_and(|d| d.stale)));
+        let first: String = std::fs::read_to_string(&file).unwrap_or_default().chars().take(24).collect();
+        eprintln!("shot edit {what}: unsaved={dirty} stale={stale} disk={first:?}");
+    };
+    let keys = async |keys: &[&'static str], cx: &mut gpui_kit::AsyncApp| {
+        for key in keys {
+            let _ = window.update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(Keystroke::parse(key).expect("a known key"), cx);
+            });
+            wait(cx).await;
+        }
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        ned.update(cx, |ned, cx| {
+            ned.popups.clear();
+            ned.open_path(file.clone(), false, cx);
+        });
+        window.draw(cx).clear(cx);
+        let editor = ned.read(cx).views.iter().find_map(|(k, v)| match v {
+            crate::ui::files::FileView::Code { editor, .. } if k.1 == file => Some(editor.clone()),
+            _ => None,
+        });
+        if let Some(editor) = editor {
+            editor.update(cx, |editor, cx| editor.focus(window, cx));
+        }
+    });
+    wait(cx).await;
+    keys(&["x", "y"], cx).await;
+    report("typed", cx);
+    keys(&["cmd-s"], cx).await;
+    report("saved", cx);
+    keys(&["z"], cx).await;
+    std::fs::write(&file, "# from another program\n").expect("a writable copy");
+    wait(cx).await;
+    wait(cx).await;
+    keys(&["cmd-s"], cx).await;
+    report("changed outside, then cmd-s", cx);
+    let _ = window.update(cx, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        if let Ok(image) = window.render_to_image() {
+            let _ = image.save(out.join("21-stale.png"));
+        }
+    });
+    let _ = window.update(cx, |_, _, cx| ned.update(cx, |ned, cx| ned.revert(&file, cx)));
+    wait(cx).await;
+    report("loaded the file", cx);
+    let _ = window.update(cx, |_, window, cx| {
+        ned.update(cx, |ned, cx| {
+            ned.naming = Some("Character".into());
+            ned.name_input.update(cx, |input, cx| input.focus(window, cx));
+            cx.notify();
+        });
+    });
+    wait(cx).await;
+    keys(&["a", "d", "a", "enter"], cx).await;
+    let made = ned.read_with(cx, |ned, _| (ned.current().map(|id| ned.world.note(id).title.clone()), ned.current_file().is_some_and(|f| ned.source.contains(&f))));
+    eprintln!("shot new: open={:?} as source={}", made.0, made.1);
+}
+
 fn open(ned: &mut Ned, name: &str, cx: &mut Context<Ned>) {
     if let Some(id) = ned.world.find(name) {
         ned.open(id, cx);
@@ -230,6 +299,12 @@ const STEPS: &[(&str, Step)] = &[
             ned.source.insert(path);
         }
     }),
+    ("22-new", |ned, _, cx| {
+        ned.set_view(ned_core::View::default(), cx);
+        ned.popups.clear();
+        ned.show_files = false;
+        ned.new_menu = true;
+    }),
     ("12-as-of", |ned, _, cx| {
         ned.set_view(ned_core::View { alternate: None, as_of: Some("01 The Empty Loft".into()) }, cx);
         open(ned, "Tobin Dray", cx);
@@ -254,6 +329,7 @@ pub fn run(window: AnyWindowHandle, ned: Entity<Ned>, out: PathBuf, cx: &mut App
             eprintln!("shot frame: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / f64::from(loops));
         });
         check_input(window, &ned, &out, cx).await;
+        check_editing(window, &ned, &out, cx).await;
         for (name, step) in STEPS {
             let _ = window.update(cx, |_, window, cx| {
                 ned.update(cx, |ned, cx| {

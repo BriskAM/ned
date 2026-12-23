@@ -72,6 +72,11 @@ impl Ned {
         };
 
         let here = self.current().filter(|_| self.timeline_here);
+        // With a week in the calendar, a full date says its day.
+        let dated = |text: &str| match cal.parse(text).and_then(|d| cal.weekday(d)) {
+            Some(day) if !text.contains(day) => format!("{day}, {text}"),
+            _ => text.to_string(),
+        };
         // (sort key, when, what, who, is a scene, note to open)
         let mut lines: Vec<(i64, String, String, String, bool, Id)> = Vec::new();
         for scene in &self.world.scenes {
@@ -81,7 +86,7 @@ impl Ned {
             }
             let clock = ned_core::time::clock(&scene.time).unwrap_or(0.0);
             let at = cal.parse(&scene.date).map_or(0, |d| cal.ordinal(d) * 1440 + (clock * 60.0) as i64);
-            let when = if self.told { self.world.note(chapter).title.clone() } else { format!("{}  {}", scene.date, scene.time) };
+            let when = if self.told { self.world.note(chapter).title.clone() } else { format!("{}  {}", dated(&scene.date), scene.time) };
             let mut who = names(&scene.people, scene.place);
             if self.told {
                 who = format!("{}  ·  {who}", scene.date);
@@ -97,7 +102,7 @@ impl Ned {
                     continue;
                 }
                 let at = cal.order(&event.date).saturating_mul(1440);
-                lines.push((at, event.date.clone(), event.text.clone(), names(&event.who, event.place), false, event.note));
+                lines.push((at, dated(&event.date), event.text.clone(), names(&event.who, event.place), false, event.note));
             }
             lines.sort_by_key(|l| l.0);
         }

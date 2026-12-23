@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -141,6 +141,11 @@ pub struct Ned {
     pub map_flipped: HashSet<PathBuf>,
     pub text_size: f32,
     pub ui_scale: f32,
+    /// The list of templates for a new note.
+    pub new_menu: bool,
+    /// The template of the note that is being named.
+    pub naming: Option<String>,
+    pub name_input: Entity<InputState>,
     /// Where each tab bar is scrolled to.
     pub tab_scroll: [ScrollHandle; 2],
     /// The left panel shows the folder, not the world.
@@ -148,6 +153,9 @@ pub struct Ned {
     pub open_dirs: HashSet<PathBuf>,
     pub listing: crate::ui::files::Listing,
     pub views: std::collections::HashMap<(usize, PathBuf), crate::ui::files::FileView>,
+    pub docs: std::collections::HashMap<PathBuf, crate::ui::files::Doc>,
+    /// The disk count that the open files are from.
+    pub docs_seen: u64,
     /// Counts changes on disk, so that open files are read again.
     pub disk: u64,
     /// The closed headings of each file.
@@ -187,7 +195,13 @@ impl Ned {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
+        let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name. Enter makes it."));
         let subscriptions = vec![
+            cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.create_named(window, cx);
+                }
+            }),
             cx.subscribe_in(&note_input, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.save_note(window, cx);
@@ -260,11 +274,16 @@ impl Ned {
             map_flipped: HashSet::new(),
             text_size: crate::settings::load().1,
             ui_scale: crate::theme::scale(),
+            new_menu: false,
+            naming: None,
+            name_input,
             tab_scroll: Default::default(),
             show_files: false,
             open_dirs: HashSet::new(),
             listing: Default::default(),
             views: Default::default(),
+            docs: Default::default(),
+            docs_seen: 0,
             disk: 0,
             folds: Default::default(),
             source: HashSet::new(),
@@ -290,6 +309,18 @@ impl Ned {
             this.open_tab(Tab::Note(path), cx);
         }
         this.start_terminal(window, cx);
+        let me = cx.weak_entity();
+        window.on_window_should_close(cx, move |window, cx| {
+            me.update(cx, |this, cx| {
+                let files = this.unsaved();
+                if files.is_empty() {
+                    return true;
+                }
+                this.settle(files, window, cx, |_, _, cx| cx.quit());
+                false
+            })
+            .unwrap_or(true)
+        });
         this
     }
 
@@ -317,6 +348,44 @@ impl Ned {
             Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path).filter(|&id| !self.world.note(id).generated).map(|_| path.clone()),
             Tab::Asset(path) | Tab::File(path) => Some(path.clone()),
         }
+    }
+
+    /// The file of the front popup, or else of the focused tab.
+    fn front_path(&self) -> Option<PathBuf> {
+        match self.popups.last().map(|p| &p.tab).or_else(|| self.pane().tab())? {
+            Tab::Note(path) | Tab::File(path) => Some(path.clone()).filter(|p| p.is_file()),
+            _ => None,
+        }
+    }
+
+    pub fn toggle_source(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if !self.source.remove(path) {
+            self.source.insert(path.into());
+        }
+        cx.notify();
+    }
+
+    /// Makes a note from the chosen template, and opens it to write in.
+    fn create_named(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(template) = self.naming.clone() else { return };
+        let name = self.name_input.read(cx).value().to_string();
+        match ned_core::templates::create(&self.world.root, &template, &name) {
+            Ok(path) => {
+                self.naming = None;
+                self.name_input.update(cx, |input, cx| input.set_value("", window, cx));
+                self.set_view(ned_core::View::default(), cx);
+                self.listing.borrow_mut().clear();
+                let path = path.canonicalize().unwrap_or(path);
+                self.source.insert(path.clone());
+                self.open_path(path, false, cx);
+            }
+            Err(error) => {
+                self.git.error = Some(error);
+                self.show_right = true;
+                self.right_mode = RightMode::Git;
+            }
+        }
+        cx.notify();
     }
 
     /// Opens any file of the folder in the view that suits it.
@@ -351,7 +420,7 @@ impl Ned {
                 }
                 self.layout = crate::ui::graph::layout(&world);
                 self.world = world;
-                self.pages.borrow_mut().clear();
+                self.forget_pages();
                 self.map_images.borrow_mut().clear();
                 self.tag_menu = None;
                 self.popups.clear();
@@ -430,6 +499,58 @@ impl Ned {
             self.refresh_git(cx);
             cx.notify();
         }
+    }
+
+    /// Whether a file is also shown by another tab or popup.
+    fn shown_elsewhere(&self, path: &Path) -> bool {
+        let tabs = self.panes.iter().flat_map(|p| p.tabs.iter()).chain(self.popups.iter().map(|p| &p.tab));
+        tabs.filter(|t| matches!(t, Tab::Note(x) | Tab::File(x) if x == path)).count() > 1
+    }
+
+    /// The unsaved file that is lost from view when this tab closes.
+    fn unsaved_in(&self, tab: Option<&Tab>) -> Option<PathBuf> {
+        match tab? {
+            Tab::Note(path) | Tab::File(path) if self.dirty(path) && !self.shown_elsewhere(path) => Some(path.clone()),
+            _ => None,
+        }
+    }
+
+    /// Asks what to do with unsaved files, and goes on unless you cancel.
+    pub fn settle(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        if files.is_empty() {
+            then(self, window, cx);
+            return;
+        }
+        let names: Vec<String> = files.iter().map(|f| f.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+        let answer = window.prompt(PromptLevel::Warning, "Save your changes?", Some(&names.join(", ")), &["Save", "Discard", "Cancel"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = answer.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                match answer {
+                    // A file that changed on disk is not written over, and
+                    // stays open with its choice.
+                    0 => {
+                        if !files.iter().fold(true, |all, f| this.save(f, false, cx) && all) {
+                            return;
+                        }
+                    }
+                    1 => files.iter().for_each(|f| this.revert(f, cx)),
+                    _ => return,
+                }
+                then(this, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn ask_close_tab(&mut self, pane: usize, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let lost = self.unsaved_in(self.panes.get(pane).and_then(|p| p.tabs.get(index)));
+        self.settle(lost.into_iter().collect(), window, cx, move |this, _, cx| this.close_tab(pane, index, cx));
+    }
+
+    pub fn ask_close_popup(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let lost = self.unsaved_in(self.popups.get(index).map(|p| &p.tab));
+        self.settle(lost.into_iter().collect(), window, cx, move |this, _, cx| this.close_popup(index, cx));
     }
 
     pub fn close_tab(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) {
@@ -593,7 +714,7 @@ impl Ned {
                         .update(cx, |this, cx| {
                             this.world = world;
                             this.layout = layout;
-                            this.pages.borrow_mut().clear();
+                            this.forget_pages();
                             this.map_images.borrow_mut().clear();
                             this.refresh_git(cx);
                             cx.notify();
@@ -792,10 +913,11 @@ impl Ned {
                     this.layout = crate::ui::graph::layout(&world);
                     this.chapter_titles = titles(&world);
                     this.world = world;
-                    this.pages.borrow_mut().clear();
+                    this.forget_pages();
                     this.map_images.borrow_mut().clear();
                     this.popups.clear();
                     this.views.clear();
+                    this.docs.clear();
                     this.folds.clear();
                     this.source.clear();
                     this.open_dirs.clear();
@@ -821,15 +943,17 @@ impl Ned {
         .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
             if this.search_open {
                 this.close_search(window, cx)
-            } else if this.noting.is_some() || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
+            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
                 this.noting = None;
+                this.naming = None;
+                this.new_menu = false;
                 this.view_menu = None;
                 this.tag_menu = None;
                 this.filter_menu = false;
                 this.focus.focus(window, cx);
                 cx.notify();
             } else if !this.popups.is_empty() {
-                this.close_popup(this.popups.len() - 1, cx)
+                this.ask_close_popup(this.popups.len() - 1, window, cx)
             } else {
                 // The terminal and other views use the key.
                 cx.propagate()
@@ -870,14 +994,25 @@ impl Ned {
         .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split(true, cx)))
         .on_action(cx.listener(|this, _: &Back, _, cx| this.step(true, cx)))
         .on_action(cx.listener(|this, _: &Forward, _, cx| this.step(false, cx)))
-        .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+        .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
             // A popup is in front, so it closes first.
             if this.popups.is_empty() {
-                this.close_tab(this.focused, this.pane().active, cx)
+                this.ask_close_tab(this.focused, this.pane().active, window, cx)
             } else {
-                this.close_popup(this.popups.len() - 1, cx)
+                this.ask_close_popup(this.popups.len() - 1, window, cx)
             }
         }))
-        .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder(window, cx)))
+        .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.settle(this.unsaved(), window, cx, |this, window, cx| this.open_folder(window, cx))))
+        .on_action(cx.listener(|this, _: &Quit, window, cx| this.settle(this.unsaved(), window, cx, |_, _, cx| cx.quit())))
+        .on_action(cx.listener(|this, _: &Save, _, cx| {
+            if let Some(path) = this.front_path() {
+                this.save(&path, false, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ToggleSource, _, cx| {
+            if let Some(path) = this.front_path().filter(|p| p.extension().is_some_and(|e| e == "md")) {
+                this.toggle_source(&path, cx);
+            }
+        }))
     }
 }

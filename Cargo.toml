@@ -7,6 +7,12 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+# The app is small and quick to start at the cost of a slower release build.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
 [profile.dev]
 opt-level = 1
 [profile.dev.package."*"]

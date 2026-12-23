@@ -121,9 +121,10 @@ impl Ned {
                     .when(on && focused, |d| d.border_t_1().border_color(p.accent))
                     .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else if matches!(tab, Tab::File(_)) { IconName::File } else { kind_icon(kind) }, p.kind(kind)))
                     .child(title)
-                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, _, cx| {
+                    .when(self.dirty(path), |d| d.child(div().size(rems(6./14.)).rounded_full().bg(p.yellow)))
+                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        this.close_tab(index, i, cx);
+                        this.ask_close_tab(index, i, window, cx);
                     })))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.focused = index;
@@ -192,7 +193,15 @@ impl Ned {
                     .border_b_1()
                     .border_color(p.border)
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(c))
+                    .children(self.dirty_mark(pane, p))
                     .children(tags)
+                    .children(match pane.tab() {
+                        Some(Tab::Note(path) | Tab::File(path)) if path.is_file() => {
+                            let path = path.clone();
+                            Some(icon_button(("zed", index), IconName::ExternalLink, false, p).on_click(move |_, _, cx| super::files::open_in_zed(&path, cx)))
+                        }
+                        _ => None,
+                    })
             }))
             .children((focused && self.noting.is_some() && pane.tab().is_some_and(|t| matches!(t, Tab::Note(path) if Some(path) == self.noting.as_ref()))).then(|| {
                 div().flex_none().px_3().py_1().border_b_1().border_color(p.border).child(Input::new(&self.note_input).appearance(false))
@@ -200,9 +209,15 @@ impl Ned {
             .child(div().flex_1().min_h_0().child(body))
     }
 
+    /// Says that the file of the open tab is not saved.
+    fn dirty_mark(&self, pane: &crate::app::Pane, p: Palette) -> Option<Div> {
+        let (Tab::Note(path) | Tab::File(path)) = pane.tab()? else { return None };
+        self.dirty(path).then(|| div().flex_none().px_1p5().text_color(p.yellow).child("Not saved  ⌘S"))
+    }
+
     /// A note as its map or as its text.
     pub(super) fn note_body(&self, slot: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(code) = self.code_view(slot, &self.world.note(id).path, p) {
+        if let Some(code) = self.code_view(slot, &self.world.note(id).path, p, cx) {
             return code;
         }
         match self.world.map(id).filter(|_| self.shows_map(id)) {
@@ -345,12 +360,7 @@ impl Ned {
     /// Switches a Markdown file between its reading view and its source.
     fn source_button(&self, pane: usize, path: &std::path::Path, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let path = path.to_path_buf();
-        icon_button(("source", pane), IconName::Code, self.source.contains(&path), p).on_click(cx.listener(move |this, _, _, cx| {
-            if !this.source.remove(&path) {
-                this.source.insert(path.clone());
-            }
-            cx.notify();
-        }))
+        icon_button(("source", pane), IconName::Code, self.source.contains(&path), p).on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&path, cx)))
     }
 
     /// The people of a place, as one line of names.

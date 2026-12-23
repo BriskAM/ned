@@ -1,5 +1,8 @@
 //! Any file of the folder: the list in the left panel, and source code or
-//! Markdown in a tab or popup. ned shows these files and never writes them.
+//! Markdown in a tab or popup. A file is written only when you save it.
+//!
+//! Every view of a file shares one buffer, so two views never disagree, and
+//! unsaved text stays when its tab goes away.
 
 use super::{chip, icon, row};
 use crate::app::{Ned, Tab};
@@ -7,7 +10,7 @@ use crate::theme::Palette;
 use crate::{OpenNote, OpenPath, ToggleFold};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::highlighter::Language;
-use gpui_kit::component::input::{Editor, EditorState};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -28,15 +31,27 @@ pub fn hidden(name: &str) -> bool {
     matches!(name, ".git" | ".DS_Store" | "target" | "node_modules" | "__pycache__")
 }
 
-pub struct FileView {
-    /// The disk count when the file was read.
-    stamp: u64,
-    content: Content,
+/// The text of one file that is open in an editor.
+pub struct Doc {
+    pub text: SharedString,
+    /// What the file held when it was last read or saved.
+    saved: SharedString,
+    /// Counts changes of `text`, so that each editor can follow.
+    rev: u64,
+    /// The file changed on disk while there is unsaved text.
+    pub stale: bool,
 }
 
-enum Content {
-    Code { editor: Entity<EditorState>, text: SharedString },
-    Markdown(SharedString),
+impl Doc {
+    pub fn dirty(&self) -> bool {
+        self.text != self.saved
+    }
+}
+
+pub enum FileView {
+    Code { editor: Entity<EditorState>, rev: u64, _changes: Subscription },
+    /// The page is made once, not on each frame.
+    Markdown { page: SharedString, keys: Arc<Vec<String>> },
     Not(&'static str),
 }
 
@@ -56,8 +71,6 @@ fn read(path: &Path) -> Result<String, &'static str> {
 fn language(path: &Path) -> &'static str {
     let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let kind = match name.as_str() {
-        "makefile" => "make",
-        "cmakelists.txt" => "cmake",
         ".zshrc" | ".zprofile" | ".bashrc" | ".bash_profile" | ".profile" | ".env" => "bash",
         "cargo.lock" => "toml",
         _ => return Language::from_str(&path.extension().unwrap_or_default().to_string_lossy().to_lowercase()).name(),
@@ -108,6 +121,14 @@ pub fn follow(url: &str, tab: bool, folder: &Path, path: &Path, keys: &Arc<Vec<S
     }
 }
 
+/// Hands a file to Zed, or to its own app when Zed is not there.
+pub fn open_in_zed(path: &Path, cx: &App) {
+    let zed = std::process::Command::new("/usr/bin/open").args(["-a", "Zed"]).arg(path).status();
+    if !zed.is_ok_and(|s| s.success()) {
+        cx.open_with_system(path);
+    }
+}
+
 impl Ned {
     /// The text with its fold marks and without its closed sections.
     pub(super) fn folded(&self, path: &Path, text: &str) -> (String, Arc<Vec<String>>) {
@@ -130,7 +151,7 @@ impl Ned {
             let keys = ned_core::fold::foldable(&heads).filter(|h| Some(h.1) == top).map(|h| h.2.clone()).collect();
             self.folds.insert(path.into(), keys);
         }
-        self.pages.borrow_mut().clear();
+        self.forget_pages();
         cx.notify();
     }
 
@@ -139,13 +160,154 @@ impl Ned {
         if !set.remove(key) {
             set.insert(key.to_string());
         }
-        self.pages.borrow_mut().clear();
+        self.forget_pages();
         cx.notify();
     }
 
-    /// Reads the files that are on screen. An editor needs the window, so this
-    /// runs before drawing.
+    pub fn dirty(&self, path: &Path) -> bool {
+        self.docs.get(path).is_some_and(Doc::dirty)
+    }
+
+    /// The files with unsaved text.
+    pub fn unsaved(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.docs.iter().filter(|d| d.1.dirty()).map(|d| d.0.clone()).collect();
+        out.sort();
+        out
+    }
+
+    /// Writes a file. It does not write over a change that you have not seen,
+    /// unless `force` is set. Returns whether the text is now on disk.
+    pub fn save(&mut self, path: &Path, force: bool, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.docs.get_mut(path) else { return true };
+        if !doc.dirty() && !doc.stale {
+            return true;
+        }
+        let there = read(path).ok();
+        if !force && there.as_deref().is_some_and(|t| t != doc.saved.as_ref() && t != doc.text.as_ref()) {
+            doc.stale = true;
+            cx.notify();
+            return false;
+        }
+        let done = std::fs::write(path, doc.text.as_bytes());
+        match done {
+            Ok(()) => {
+                doc.saved = doc.text.clone();
+                doc.stale = false;
+            }
+            Err(error) => self.git.error = Some(format!("Cannot save {}: {error}", path.display())),
+        }
+        cx.notify();
+        !self.dirty(path)
+    }
+
+    /// Drops the unsaved text and takes what the file holds.
+    pub fn revert(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(doc) = self.docs.get_mut(path) else { return };
+        match read(path) {
+            Ok(text) => {
+                doc.saved = text.into();
+                doc.text = doc.saved.clone();
+                doc.rev += 1;
+                doc.stale = false;
+            }
+            Err(_) => {
+                self.docs.remove(path);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Takes changes made by other programs, and keeps unsaved text.
+    fn follow_disk(&mut self) {
+        self.docs.retain(|path, doc| {
+            let Ok(there) = read(path) else {
+                doc.stale = doc.dirty();
+                return doc.stale;
+            };
+            if there == doc.saved.as_ref() {
+                doc.stale = false;
+            } else if there == doc.text.as_ref() {
+                doc.saved = doc.text.clone();
+                doc.stale = false;
+            } else if doc.dirty() {
+                doc.stale = true;
+            } else {
+                doc.saved = there.into();
+                doc.text = doc.saved.clone();
+                doc.rev += 1;
+            }
+            true
+        });
+    }
+
+    fn editor(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> FileView {
+        if !self.docs.contains_key(path) {
+            match read(path) {
+                Ok(text) => {
+                    let text = SharedString::from(text);
+                    self.docs.insert(path.into(), Doc { saved: text.clone(), text, rev: 0, stale: false });
+                }
+                Err(why) => return FileView::Not(why),
+            }
+        }
+        let (value, rev) = (self.docs[path].text.clone(), self.docs[path].rev);
+        let (name, wrap) = (language(path), markdown(path));
+        let editor = cx.new(|cx| EditorState::new(window, cx).language(name).soft_wrap(wrap).default_value(value));
+        let file = path.to_path_buf();
+        let changes = cx.subscribe_in(&editor, window, move |this, editor, event, _, cx| {
+            if !matches!(event, InputEvent::Change) {
+                return;
+            }
+            let value = editor.read(cx).value();
+            let Some(doc) = this.docs.get_mut(&file) else { return };
+            if doc.text == value {
+                return;
+            }
+            doc.text = value;
+            doc.rev += 1;
+            let rev = doc.rev;
+            this.views.retain(|_, v| !matches!(v, FileView::Markdown { .. }));
+            // This editor is already up to date.
+            for (key, view) in &mut this.views {
+                if let FileView::Code { editor: other, rev: at, .. } = view {
+                    if key.1 == file && other == editor {
+                        *at = rev;
+                    }
+                }
+            }
+            cx.notify();
+        });
+        FileView::Code { editor, rev, _changes: changes }
+    }
+
+    fn markdown_page(&self, path: &Path) -> FileView {
+        // Unsaved text shows here too.
+        let source = match self.docs.get(path) {
+            Some(doc) => doc.text.clone(),
+            None => match read(path) {
+                Ok(text) => text.into(),
+                Err(why) => return FileView::Not(why),
+            },
+        };
+        let text = format!("{}{}", self.world.properties(&source), self.world.linked_text(ned_core::front::body(&source)));
+        let (page, keys) = self.folded(path, &text);
+        FileView::Markdown { page: page.into(), keys }
+    }
+
+    /// Drops the made pages, after a change of the text, the world or a fold.
+    pub fn forget_pages(&mut self) {
+        self.pages.borrow_mut().clear();
+        self.views.retain(|_, v| !matches!(v, FileView::Markdown { .. }));
+    }
+
+    /// Prepares the files that are on screen. An editor needs the window, so
+    /// this runs before drawing.
     pub(super) fn load_views(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.docs_seen != self.disk {
+            self.docs_seen = self.disk;
+            self.follow_disk();
+            self.views.retain(|_, v| matches!(v, FileView::Code { .. }));
+        }
         let shown = |i: usize, tab: &Tab| match tab {
             Tab::File(path) => Some((i, path.clone())),
             Tab::Note(path) if self.source.contains(path) => Some((i, path.clone())),
@@ -153,73 +315,84 @@ impl Ned {
         };
         let mut wanted: Vec<(usize, PathBuf)> = self.panes.iter().enumerate().filter_map(|(i, p)| shown(i, p.tab()?)).collect();
         wanted.extend(self.popups.iter().filter_map(|p| shown(100, &p.tab)));
-        let open: std::collections::HashSet<&Path> = self
+        let open: std::collections::HashSet<PathBuf> = self
             .panes
             .iter()
             .flat_map(|p| p.tabs.iter())
             .chain(self.popups.iter().map(|p| &p.tab))
             .filter_map(|t| match t {
-                Tab::File(path) | Tab::Note(path) => Some(path.as_path()),
+                Tab::File(path) | Tab::Note(path) => Some(path.clone()),
                 _ => None,
             })
             .collect();
-        self.views.retain(|k, _| open.contains(k.1.as_path()));
+        self.views.retain(|k, _| open.contains(&k.1));
+        self.docs.retain(|path, doc| open.contains(path) || doc.dirty());
         for key in wanted {
-            let source = self.source.contains(&key.1);
-            let old = self.views.get(&key);
-            let code = source || !markdown(&key.1);
-            if old.is_some_and(|v| v.stamp == self.disk && matches!(v.content, Content::Code { .. }) == code) {
-                continue;
-            }
-            let old = self.views.remove(&key);
-            let content = match read(&key.1) {
-                Err(why) => Content::Not(why),
-                Ok(text) if !code => Content::Markdown(text.into()),
-                Ok(text) => {
-                    let text = SharedString::from(text);
-                    match old.map(|v| v.content) {
-                        // The same editor keeps its place when the file changes.
-                        Some(Content::Code { editor, text: was }) => {
-                            if was != text {
-                                editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-                            }
-                            Content::Code { editor, text }
+            let code = self.source.contains(&key.1) || !markdown(&key.1);
+            match self.views.get_mut(&key) {
+                Some(FileView::Code { editor, rev, .. }) if code => {
+                    if let Some(doc) = self.docs.get(&key.1) {
+                        if *rev != doc.rev {
+                            let text = doc.text.clone();
+                            *rev = doc.rev;
+                            editor.clone().update(cx, |state, cx| state.set_value(text, window, cx));
                         }
-                        _ => {
-                            let name = language(&key.1);
-                            let value = text.clone();
-                            let editor = cx.new(|cx| EditorState::new(window, cx).language(name).soft_wrap(markdown(&key.1)).default_value(value));
-                            Content::Code { editor, text }
-                        }
+                        continue;
                     }
                 }
+                Some(FileView::Markdown { .. }) if !code => continue,
+                Some(FileView::Not(_)) => continue,
+                _ => {}
+            }
+            let view = if code {
+                self.editor(&key.1, window, cx)
+            } else {
+                self.markdown_page(&key.1)
             };
-            self.views.insert(key, FileView { stamp: self.disk, content });
+            self.views.insert(key, view);
         }
     }
 
-    /// The source of a file, highlighted.
-    pub(super) fn code_view(&self, slot: usize, path: &Path, p: Palette) -> Option<AnyElement> {
-        match &self.views.get(&(slot.min(100), path.to_path_buf()))?.content {
-            Content::Code { editor, .. } => Some(div().size_full().text_color(p.text).child(Editor::new(editor).readonly(true).appearance(false).h(relative(1.)).text_size(px(self.text_size - 2.))).into_any_element()),
-            _ => None,
+    /// The source of a file, highlighted, to read and to change.
+    pub(super) fn code_view(&self, slot: usize, path: &Path, p: Palette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let FileView::Code { editor, .. } = self.views.get(&(slot.min(100), path.to_path_buf()))? else { return None };
+        if !self.source.contains(path) && markdown(path) {
+            return None;
         }
+        let stale = self.docs.get(path).is_some_and(|d| d.stale).then(|| {
+            let (mine, theirs) = (path.to_path_buf(), path.to_path_buf());
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .border_b_1()
+                .border_color(p.border)
+                .child(div().flex_1().text_color(p.yellow).child("Changed on disk. Your text is not saved."))
+                .child(chip(("revert", slot), false, p).child("Load the file").on_click(cx.listener(move |this, _, _, cx| this.revert(&theirs, cx))))
+                .child(chip(("overwrite", slot), false, p).child("Save mine").on_click(cx.listener(move |this, _, _, cx| {
+                    this.save(&mine, true, cx);
+                })))
+        });
+        let editor = Editor::new(editor).appearance(false).h(relative(1.)).text_size(px(self.text_size - 2.));
+        Some(div().size_full().flex().flex_col().text_color(p.text).children(stale).child(div().flex_1().min_h_0().child(editor)).into_any_element())
     }
 
     /// A file that is not a note.
     pub(super) fn file_view(&self, slot: usize, path: &Path, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(code) = self.code_view(slot, path, p) {
+        if let Some(code) = self.code_view(slot, path, p, cx) {
             return code;
         }
-        match self.views.get(&(slot.min(100), path.to_path_buf())).map(|v| &v.content) {
-            Some(Content::Markdown(source)) => {
-                let body = ned_core::front::body(source);
-                let text = format!("{}{}", self.world.properties(source), self.world.linked_text(body));
-                let (text, keys) = self.folded(path, &text);
+        match self.views.get(&(slot.min(100), path.to_path_buf())) {
+            Some(FileView::Markdown { page, keys }) => {
+                let (page, keys) = (page.clone(), keys.clone());
                 let folder = path.parent().map(PathBuf::from).unwrap_or_default();
                 let path = path.to_path_buf();
                 let images = folder.clone();
-                let view = TextView::markdown(("file", slot), SharedString::from(text))
+                let view = TextView::markdown(("file", slot), page)
                     .selectable(true)
                     .scrollable(true)
                     .image_source(move |uri| if uri.contains("://") { ImageSource::from(uri.clone()) } else { ImageSource::from(images.join(uri.as_ref())) })
@@ -227,9 +400,9 @@ impl Ned {
                 let column = div().size_full().max_w(px(self.text_size * 52.)).px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.7)).child(view);
                 div().size_full().flex().justify_center().child(column).into_any_element()
             }
-            content => {
-                let why = match content {
-                    Some(Content::Not(why)) => why,
+            view => {
+                let why = match view {
+                    Some(FileView::Not(why)) => why,
                     _ => "",
                 };
                 let file = path.to_path_buf();

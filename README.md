@@ -14,10 +14,14 @@ This is an early prototype.
 - Viewers for pictures, sound and video. A folder such as `assets/references/<note name>/` ties files to a note.
 - A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins and zoom.
 - Checks for broken links, one-way relations, date conflicts and impossible journeys.
-- A viewer only, like Obsidian. An agent that works in the folder does not have to know about ned: the world is plain Markdown, and the rules that ned reads are in the hidden `.ned/rules.md`.
-- A Files view of the whole folder, with highlighted source code. Unknown files open in their own app.
+- Made for you only, like Obsidian. An agent that works in the folder does not have to know about ned: the world is plain Markdown, and the rules that ned reads are in the hidden `.ned/rules.md`.
+- A Files view of the whole folder. Markdown, Python, YAML, TOML, JSON and shell files are highlighted, other text is plain, and one button opens a file in Zed. Unknown files open in their own app.
 - YAML headers: shown as a table of properties, with `tags`, `aliases` and `[[links]]`.
 - Headings fold. Any Markdown file can be shown as its source.
+- Edit source and code files, and save with ⌘S. A change from another program is loaded, and never written over without your choice.
+- Your own calendar: month lengths, leap days, week days and eras, from tables.
+- A `templates/` folder with one standard file for each kind of note and table. The + button makes a note from one.
+- A `guide/` folder that tells an agent how the files are read, if it wants to know.
 - Two zoom levels, one for the text and one for the rest of the window.
 
 ## Run it
@@ -38,6 +42,8 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 | Key | Action |
 |---|---|
 | ⌘K or ⌘P | Search |
+| ⌘E | Show or hide the Markdown source |
+| ⌘S | Save the file |
 | ⌘B, ⌘R, ⌘J | Left, right and bottom panel |
 | ⌘\\, ⇧⌘\\ | Split right, split down |
 | ⌘[, ⌘] | Back, forward |
