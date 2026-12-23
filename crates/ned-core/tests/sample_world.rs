@@ -227,3 +227,24 @@ fn a_view_can_be_written_out() {
     assert!(w.export(&w.root.join("out")).is_err(), "not inside the world");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn presence_plots_and_changes() {
+    let w = world();
+    let maud = w.find("Maud Quillon").unwrap();
+    let gate = w.scenes.iter().find(|s| s.name == "East gate").unwrap();
+    assert!(gate.unseen.contains(&maud) && !gate.people.contains(&maud));
+    assert_eq!((gate.plots.len(), gate.stage.as_str()), (2, "revised"));
+    let ilsabet = w.find("Ilsabet Dray").unwrap();
+    assert_eq!(w.changes_of(ilsabet).len(), 1);
+
+    let one = view(None, Some("01"));
+    let plan = &one.note(one.find("Scene Plan").unwrap()).text;
+    assert!(!plan.contains("Unseen") && !plan.contains("Maud") && plan.contains("East gate"), "{plan}");
+    let home = |w: &World| {
+        let note = w.note(w.find("Ilsabet Dray").unwrap());
+        note.parsed.fields.iter().find(|f| f.key == "Home").map(|f| ned_core::md::plain(&f.value)).unwrap()
+    };
+    assert_eq!(home(&one), "Stonecap Mill");
+    assert_eq!(home(&view(None, Some("02"))), "The Tin Goose");
+}

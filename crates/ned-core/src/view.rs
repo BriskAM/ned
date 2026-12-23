@@ -246,6 +246,32 @@ pub struct Reveal {
     pub from: Id,
 }
 
+/// A row of a `Chapter | Note | Fact | Now` table: a fact that changes in the
+/// story. The note itself holds the value at the start.
+#[derive(Debug, Clone)]
+pub struct Change {
+    pub chapter: String,
+    pub note: String,
+    pub fact: String,
+    pub now: String,
+    pub from: Id,
+}
+
+pub(crate) fn changes(world: &World) -> Vec<Change> {
+    let mut out = Vec::new();
+    let first = |cell: &str| md::targets(cell).into_iter().next().unwrap_or_else(|| cell.trim().to_string());
+    for note in &world.notes {
+        for table in &note.parsed.tables {
+            let Some([chapter, name, fact, now]) = table.columns(["Chapter", "Note", "Fact", "Now"]) else { continue };
+            for (_, row) in &table.rows {
+                let cell = |i: usize| row.get(i).map_or("", String::as_str);
+                out.push(Change { chapter: first(cell(chapter)), note: first(cell(name)), fact: md::plain(cell(fact)), now: cell(now).to_string(), from: note.id });
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn reveals(world: &World) -> Vec<Reveal> {
     let mut out = Vec::new();
     let first = |cell: &str| md::targets(cell).into_iter().next().unwrap_or_else(|| cell.trim().to_string());
@@ -266,6 +292,14 @@ impl World {
     pub fn chapters(&self) -> Vec<Id> {
         let mut out: Vec<Id> = self.notes.iter().filter(|n| n.kind == Kind::Chapter).map(|n| n.id).collect();
         out.sort_by(|a, b| self.note(*a).title.cmp(&self.note(*b).title));
+        out
+    }
+
+    /// The changes of a note in reading order, each with its chapter.
+    pub fn changes_of(&self, id: Id) -> Vec<(Id, &Change)> {
+        let order = self.chapters();
+        let mut out: Vec<(Id, &Change)> = self.changes.iter().filter(|c| self.find(&c.note) == Some(id)).filter_map(|c| Some((self.find(&c.chapter)?, c))).collect();
+        out.sort_by_key(|c| order.iter().position(|&o| o == c.0));
         out
     }
 
@@ -344,8 +378,12 @@ impl World {
                 let parts = sections(&note.text).1;
                 let rows = shown.get(&note.id).map(Vec::as_slice).unwrap_or_default();
                 // A row can show a fact line, or a whole section.
-                for (key, line) in note.text.lines().filter_map(fact_line) {
+                for (key, mut line) in note.text.lines().filter_map(fact_line) {
                     if rows.iter().any(|r| r.section.to_lowercase() == key) {
+                        // A shown fact has the value it has by this chapter.
+                        if let Some(change) = self.changes_of(note.id).into_iter().rfind(|c| read.contains(&c.0) && c.1.fact.to_lowercase() == key) {
+                            line = format!("- {}: {}", change.1.fact, change.1.now);
+                        }
                         text.push_str(&hide(&line));
                         text.push('\n');
                     }
@@ -382,10 +420,11 @@ fn reader_tables(world: &World, id: Id, read: &HashSet<Id>, visible: &HashSet<Id
         if !scenes && !rules {
             continue;
         }
-        let row_line = |cells: &[String]| format!("| {} |\n", cells.iter().map(|c| c.replace("]]|", "]] |")).collect::<Vec<_>>().join(" | "));
+        let secret: Vec<usize> = ["Unseen", "Plots"].iter().filter(|_| scenes).filter_map(|c| table.column(c)).collect();
+        let row_line = |cells: &[String]| format!("| {} |\n", cells.iter().enumerate().filter(|(i, _)| !secret.contains(i)).map(|(_, c)| c.as_str()).collect::<Vec<_>>().join(" | "));
         out.push('\n');
         out.push_str(&row_line(&table.header));
-        out.push_str(&format!("|{}\n", "---|".repeat(table.header.len())));
+        out.push_str(&format!("|{}\n", "---|".repeat(table.header.len() - secret.len())));
         for (_, row) in &table.rows {
             let ok = if scenes {
                 let chapter = table.column("Chapter").and_then(|i| row.get(i));

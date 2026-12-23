@@ -130,6 +130,16 @@ const STEPS: &[(&str, Step)] = &[
         ned.filter_menu = false;
         ned.told = true;
     }),
+    ("13-stages", |ned, window, cx| {
+        ned.set_view(ned_core::View::default(), cx);
+        open(ned, "Ilsabet Dray", cx);
+        ned.grid = false;
+        ned.set_bottom(BottomTab::Scenes, window, cx);
+    }),
+    ("14-grid", |ned, window, cx| {
+        ned.grid = true;
+        ned.set_bottom(BottomTab::Scenes, window, cx);
+    }),
     ("11-alternate", |ned, _, cx| {
         ned.tag_filter = None;
         ned.group_by = ned_core::GroupBy::Kind;

@@ -35,12 +35,20 @@ Do not add indexes or copies of facts. One fact has one home; link to it.
 | Mode, Speed (km/h), Hours per day, Ways | Travel modes |
 | Month, Days | The calendar |
 | Date, Event, Who, Where | History |
-| Scene, Chapter, Date, Time, Place, People | The scene plan |
+| Scene, Chapter, Date, Time, Place, People, then optional Unseen, Plots, Stage | The scene plan |
 | Chapter, Note, Section, What the reader learns | Reveals. Add rows after each chapter |
+| Chapter, Note, Fact, Now | A fact that changes in the story. The note keeps the first value |
 | Tag, Colour | Tag colours |
 | Place, X %, Y % | Map pins |
 
 Dates are day, month, year: `14 Shear 212`.
+
+## Scenes and plots
+
+The scene plan says who is there. List a person in `People` even when the prose never names them.
+Use `Unseen` for a person who is there while the reader does not know it. A plot is a note in
+`world/plans` or `world/plots`; a subplot has `- Part of: [[Plot]]`. `Stage` is one of: idea,
+planned, drafted, revised, done. Move it when the work moves.
 
 ## Alternates and the reader view
 

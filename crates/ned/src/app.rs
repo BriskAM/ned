@@ -59,6 +59,7 @@ pub enum Scope {
 pub enum BottomTab {
     Terminal,
     Timeline,
+    Scenes,
     Travel,
 }
 
@@ -99,6 +100,8 @@ pub struct Ned {
     pub filter_menu: bool,
     /// The timeline shows reading order, not world time.
     pub told: bool,
+    /// The scenes show as a grid of who is where, not as stages.
+    pub grid: bool,
     /// Which title bar menu is open: the timeline or the chapter.
     pub view_menu: Option<ViewMenu>,
     /// Every chapter of the current timeline, also those after the view.
@@ -173,6 +176,7 @@ impl Ned {
             tag_menu: None,
             filter_menu: false,
             told: false,
+            grid: false,
             view_menu: None,
             show_left: true,
             show_right: true,

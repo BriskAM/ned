@@ -297,6 +297,26 @@ impl Ned {
         Some(line)
     }
 
+    /// How the facts of a note change in the story. The reader view already
+    /// shows the value of its chapter.
+    fn change_line(&self, id: Id, p: Palette) -> Option<Div> {
+        let changes = self.world.changes_of(id);
+        if changes.is_empty() {
+            return None;
+        }
+        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_2().text_xs().child(div().text_color(p.muted).child("Changes"));
+        for (chapter, change) in changes {
+            line = line.child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(format!("{}: {}", change.fact, ned_core::md::plain(&change.now)))
+                    .child(div().text_color(p.muted).child(format!("from {}", self.world.note(chapter).title))),
+            );
+        }
+        Some(line)
+    }
+
     fn reading_view(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let note = self.world.note(id);
         let Page { text, cards, .. } = self.page(id, p);
@@ -337,6 +357,7 @@ impl Ned {
             .flex()
             .flex_col()
             .children(self.people_line(pane, id, p, cx))
+            .children(self.change_line(id, p))
             .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(15.)).line_height(relative(1.7)).child(view));
         div().size_full().flex().justify_center().child(column)
     }

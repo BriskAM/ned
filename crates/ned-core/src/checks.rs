@@ -70,7 +70,7 @@ impl World {
 
         for scene in &self.scenes {
             let Some(when) = cal.parse(&scene.date) else { continue };
-            for person in &scene.people {
+            for person in scene.people.iter().chain(&scene.unseen) {
                 let born = self.note(*person).parsed.fields.iter().find(|f| f.key.eq_ignore_ascii_case("Born"));
                 if born.and_then(|f| cal.parse(&f.value)).is_some_and(|born| cal.last_ordinal(when) < cal.ordinal(born)) {
                     out.push(Check {
@@ -89,7 +89,7 @@ impl World {
                 continue;
             };
             let hour = cal.ordinal(date) as f64 * 24.0 + clock;
-            for person in &scene.people {
+            for person in scene.people.iter().chain(&scene.unseen) {
                 stops.push((*person, hour, place, format!("{} {}", scene.time, scene.date)));
             }
         }
@@ -119,6 +119,7 @@ impl World {
             }
         }
         self.check_reveals(&mut out);
+        self.check_changes(&mut out);
         self.check_overrides(&mut out);
         out.retain(|c| !self.rules.checks_off.iter().any(|off| off.eq_ignore_ascii_case(c.title)));
         out
@@ -139,6 +140,18 @@ impl World {
             let part = r.section.to_lowercase();
             if !part.is_empty() && !parsed.fields.iter().any(|f| f.key.to_lowercase() == part) && !parsed.headings.iter().any(|h| h.text.to_lowercase() == part) {
                 bad(format!("A reveal row shows {} of {}, which has no such fact or section.", r.section, r.note));
+            }
+        }
+    }
+
+    fn check_changes(&self, out: &mut Vec<Check>) {
+        for c in &self.changes {
+            let mut bad = |detail: String| out.push(Check { title: "Broken change", detail, note: c.from });
+            if self.find(&c.chapter).is_none_or(|id| self.note(id).kind != Kind::Chapter) {
+                bad(format!("A change row names the chapter {}, which does not exist.", c.chapter));
+            }
+            if self.find(&c.note).is_none() {
+                bad(format!("A change row names {}, which does not exist.", c.note));
             }
         }
     }

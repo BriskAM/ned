@@ -28,7 +28,13 @@ pub struct Scene {
     pub date: String,
     pub time: String,
     pub place: Option<Id>,
+    /// People who are there and the reader knows it, named in the prose or not.
     pub people: Vec<Id>,
+    /// People who are there without the reader knowing.
+    pub unseen: Vec<Id>,
+    pub plots: Vec<Id>,
+    /// How far the scene is, such as `planned` or `drafted`.
+    pub stage: String,
 }
 
 #[derive(Debug, Clone)]
@@ -130,8 +136,14 @@ pub fn scenes(world: &World) -> Vec<Scene> {
             else {
                 continue;
             };
+            // These three columns are optional.
+            let [unseen, plots, stage] = ["Unseen", "Plots", "Stage"].map(|name| table.column(name));
             for (_, row) in &table.rows {
+                let optional = |i: Option<usize>| i.map_or("", |i| cell(row, i));
                 out.push(Scene {
+                    unseen: ids(world, optional(unseen)),
+                    plots: ids(world, optional(plots)),
+                    stage: md::plain(optional(stage)).to_lowercase(),
                     name: cell(row, scene).to_string(),
                     chapter: ids(world, cell(row, chapter)).first().copied(),
                     date: cell(row, date).to_string(),

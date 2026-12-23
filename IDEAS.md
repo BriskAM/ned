@@ -30,9 +30,11 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | A `rules/` folder for writing rules; lore stays in `world/lore` | done |
 | Graph knowledge base (a graph database or embeddings) | dropped: links in memory are enough |
 | Compare with Novelcrafter and list what remains | done, see below |
-| Facts that change as the story goes (Novelcrafter calls them progressions) | open: proposed as a `Chapter, Note, Fact, Now` table |
-| Matrix: which person or place is in which chapter | open |
-| Subplots | open |
+| Facts that change as the story goes (Novelcrafter calls them progressions) | done: a `Chapter, Note, Fact, Now` table |
+| Matrix: which person or place is in which scene | done: the Grid |
+| Plots and subplots | done |
+| Someone can be in a scene without being named, or without the reader knowing | done: `People` and `Unseen` |
+| A pipeline for chapters, scene by scene | done as stages; moving a stage in the app is open |
 | A git tag for each chapter, to see the codex as it was then | open |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)

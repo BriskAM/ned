@@ -15,7 +15,7 @@ mod view;
 
 pub use checks::Check;
 pub use rename::Rename;
-pub use view::{Reveal, Rules, View};
+pub use view::{Change, Reveal, Rules, View};
 pub use group::{COLOURS, GroupBy, Resident, tags_in, with_tags};
 
 use anyhow::{Context as _, Result};
@@ -46,7 +46,7 @@ impl Kind {
             "places" | "locations" => Kind::Place,
             "objects" | "items" | "entities" => Kind::Object,
             "lore" | "history" | "systems" | "societies" => Kind::Lore,
-            "plans" | "arcs" | "planning" | "threads" => Kind::Plan,
+            "plans" | "plots" | "arcs" | "planning" | "threads" => Kind::Plan,
             "continuity" | "rules" => Kind::Reference,
             "events" | "timeline" => Kind::Event,
             "maps" => Kind::Map,
@@ -108,6 +108,8 @@ pub struct World {
     pub scenes: Vec<travel::Scene>,
     pub events: Vec<travel::Event>,
     pub checks: Vec<Check>,
+    /// Facts that change as the story goes.
+    pub changes: Vec<Change>,
     /// Tag names and their colour names, from the `Tag | Colour` tables.
     pub tag_colours: Vec<(String, String)>,
     /// The text of each note in small letters, for search.
@@ -167,6 +169,7 @@ impl World {
             scenes: Vec::new(),
             events: Vec::new(),
             checks: Vec::new(),
+            changes: Vec::new(),
             tag_colours: Vec::new(),
             lower: Vec::new(),
             named: Vec::new(),
@@ -181,6 +184,7 @@ impl World {
         world.modes = travel::modes(&world);
         world.scenes = travel::scenes(&world);
         world.events = travel::events(&world);
+        world.changes = view::changes(&world);
         world.tag_colours = group::tag_table(&world);
         world.mentions = names::find_all(&world);
         world.named = vec![Vec::new(); world.notes.len()];
