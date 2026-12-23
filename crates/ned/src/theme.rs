@@ -193,6 +193,17 @@ fn palette_of(def: &Def) -> Palette {
     }
 }
 
+static BODY: AtomicU32 = AtomicU32::new(0x4160_0000);
+
+/// The text size of prose, for measures that follow it.
+pub fn body_size() -> f32 {
+    f32::from_bits(BODY.load(Ordering::Relaxed))
+}
+
+pub fn set_body_size(size: f32) {
+    BODY.store(size.to_bits(), Ordering::Relaxed);
+}
+
 static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 /// The UI zoom. 1 is the normal size.

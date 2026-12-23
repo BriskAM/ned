@@ -56,7 +56,7 @@ impl Ned {
     pub(super) fn right(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         // Two equal tabs, then the scope on its own line.
         let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_xs();
-        for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Git")] {
+        for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Changes"), (RightMode::History, "History")] {
             head = head.child(panel_tab(label, label, self.right_mode == mode, p).flex_1().on_click(cx.listener(move |this, _, _, cx| {
                 this.right_mode = mode;
                 this.refresh_git(cx);
@@ -75,10 +75,11 @@ impl Ned {
         let body = match (self.right_mode, self.scope) {
             (RightMode::Links, Scope::File) => self.links_file(body, p, cx),
             (RightMode::Links, Scope::Project) => self.links_project(body, p, cx),
-            (RightMode::Git, Scope::File) => self.git_file(body, p, cx),
+            (RightMode::Git, Scope::File) => self.git_file(body, p),
             (RightMode::Git, Scope::Project) => self.git_project(body, p, cx),
+            (RightMode::History, scope) => self.git_history(scope, body, p, cx),
         };
-        div().size_full().flex().flex_col().bg(p.panel).text_size(rems(13./14.)).child(head).child(scopes).child(body)
+        div().size_full().flex().flex_col().bg(p.panel).text_size(rems(13./14.)).child(head).child(scopes).child(body).children((self.right_mode == RightMode::Git).then(|| self.commit_foot(p, cx)))
     }
 
     fn note_row(&self, key: (&'static str, usize), id: Id, detail: String, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -165,35 +166,12 @@ impl Ned {
         }
     }
 
-    fn git_file(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn git_file(&self, body: Stateful<Div>, p: Palette) -> Stateful<Div> {
         let Some(path) = self.current_file() else {
             return body.child(caption("Open a file to see its history", p));
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mut body = self.git_error(body, p).child(caption(name, p)).child(div().flex_none().px_2().child(diff_text(&self.git.file_diff, p)));
-        if !self.git.file_checkpoints.is_empty() {
-            body = body.child(caption("Checkpoints of this file", p));
-            for (i, held) in self.git.file_checkpoints.iter().enumerate() {
-                let (path, rev) = (path.clone(), held.hash.clone());
-                body = body.child(
-                    row(("file-checkpoint", i), p)
-                        .child(icon(IconName::RotateCcwClock, p.muted))
-                        .child(div().flex_1().child(held.when.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_diff(path.clone(), rev.clone(), cx))),
-                );
-            }
-        }
-        body = body.child(caption("History of this file", p));
-        for (i, commit) in self.git.file_log.iter().enumerate() {
-            let (path, rev) = (path.clone(), commit.hash.clone());
-            body = body.child(
-                row(("file-commit", i), p)
-                    .child(icon(IconName::GitCommitHorizontal, p.muted))
-                    .child(div().flex_1().overflow_hidden().child(commit.subject.clone()))
-                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_diff(path.clone(), rev.clone(), cx))),
-            );
-        }
+        let body = self.git_error(body, p).child(caption(name, p)).child(div().flex_none().px_2().child(diff_text(&self.git.file_diff, p)));
         body
     }
 
@@ -219,34 +197,66 @@ impl Ned {
                     })),
             );
         }
-        body = body
-            .child(div().flex_none().mx_1().mt_2().border_1().border_color(p.border).rounded_sm().bg(p.editor).child(Input::new(&self.commit_message).appearance(false)))
-            .child(div().flex().flex_none().justify_end().px_1().pt_1().child(button("commit", p).child("Commit all  ⌥⌘S").on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))))
-            .child(caption("History", p));
-        for (i, commit) in self.git.log.iter().enumerate() {
+        body
+    }
+
+    /// The branch, the message box and the last commit, pinned to the bottom.
+    fn commit_foot(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let last = self.git.log.first().map(|c| c.subject.clone()).unwrap_or_default();
+        div()
+            .flex()
+            .flex_none()
+            .flex_col()
+            .border_t_1()
+            .border_color(p.border)
+            .child(
+                div().flex().items_center().gap_1().h(rems(super::HEAD)).px_2().text_xs()
+                    .child(icon(IconName::GitBranch, p.muted))
+                    .child(self.git.status.branch.clone()),
+            )
+            .child(
+                div().flex().flex_col().bg(p.editor).border_t_1().border_color(p.border)
+                    .child(div().px_1().pt_1().min_h(rems(64./13.)).child(Input::new(&self.commit_message).appearance(false)))
+                    .child(div().flex().justify_end().px_1p5().pb_1p5().child(button("commit", p).child("Commit All  ⌥⌘S").on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
+            )
+            .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_xs().text_color(p.muted).overflow_hidden().whitespace_nowrap().child(last))
+    }
+
+    fn git_history(&self, scope: Scope, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut body = self.git_error(body, p);
+        let file = scope == Scope::File;
+        let log = if file { &self.git.file_log } else { &self.git.log };
+        for (i, commit) in log.iter().enumerate() {
+            let rev = commit.hash.clone();
+            let path = self.current_file().filter(|_| file);
             body = body.child(
                 row(("commit-row", i), p)
                     .child(icon(IconName::GitCommitHorizontal, p.muted))
-                    .child(div().flex_1().overflow_hidden().child(commit.subject.clone()))
-                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone())),
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(commit.subject.clone()))
+                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(path) = &path {
+                            this.open_diff(path.clone(), rev.clone(), cx);
+                        }
+                    })),
             );
         }
-        if !self.git.checkpoints.is_empty() {
-            body = body.child(caption("Checkpoints. Click to go back", p));
-            for (i, held) in self.git.checkpoints.iter().enumerate() {
+        let held = if file { &self.git.file_checkpoints } else { &self.git.checkpoints };
+        if !held.is_empty() {
+            body = body.child(caption(if file { "Checkpoints of this file" } else { "Checkpoints. Click to go back" }, p));
+            for (i, held) in held.iter().enumerate() {
                 let (rev, when) = (held.hash.clone(), held.when.clone());
+                let path = self.current_file().filter(|_| file);
                 body = body.child(
                     row(("checkpoint", i), p)
                         .child(icon(IconName::RotateCcwClock, p.muted))
                         .child(div().flex_1().child(held.when.clone()))
-                        .on_click(cx.listener(move |this, _, window, cx| this.restore_all(rev.clone(), when.clone(), window, cx))),
+                        .on_click(cx.listener(move |this, _, window, cx| match &path {
+                            Some(path) => this.open_diff(path.clone(), rev.clone(), cx),
+                            None => this.restore_all(rev.clone(), when.clone(), window, cx),
+                        })),
                 );
             }
-        }
-        body = body.child(caption("Branches", p));
-        for (i, branch) in status.branches.iter().enumerate() {
-            let on = *branch == status.branch;
-            body = body.child(row(("branch", i), p).child(icon(IconName::GitBranch, if on { p.accent } else { p.muted })).child(branch.clone()));
         }
         body
     }

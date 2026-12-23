@@ -392,12 +392,12 @@ impl Ned {
                 let folder = path.parent().map(PathBuf::from).unwrap_or_default();
                 let path = path.to_path_buf();
                 let images = folder.clone();
-                let view = TextView::markdown(("file", slot), page)
+                let view = TextView::markdown(("file", slot), page).style(super::center::prose(p))
                     .selectable(true)
                     .scrollable(true)
                     .image_source(move |uri| if uri.contains("://") { ImageSource::from(uri.clone()) } else { ImageSource::from(images.join(uri.as_ref())) })
                     .on_link_click(move |url, event, window, cx| follow(url, event.modifiers().platform, &folder, &path, &keys, window, cx));
-                let column = div().size_full().max_w(px(self.text_size * 52.)).px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.7)).child(view);
+                let column = div().size_full().max_w(px(self.text_size * 52.)).px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view);
                 div().size_full().flex().justify_center().child(column).into_any_element()
             }
             view => {
@@ -457,7 +457,9 @@ impl Ned {
 
     pub(super) fn file_row(&self, i: usize, item: &(PathBuf, bool, usize), p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let (path, dir, depth) = item.clone();
-        let open = dir && self.open_dirs.contains(&path);
+        // The folder itself is the first row, and is always open.
+        let root = path == self.world.root;
+        let open = dir && (root || self.open_dirs.contains(&path));
         let glyph = match (dir, open) {
             (true, true) => IconName::FolderOpen,
             (true, false) => IconName::Folder,
@@ -471,13 +473,14 @@ impl Ned {
                 cx.notify();
             }))
             .pl(rems((8. + depth as f32 * 12.) / 14.))
-            .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.active))
+            .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.hover).border_1().border_color(p.accent))
             // A guide line for each folder that this row is in.
             .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
             .child(icon(glyph, p.muted))
             .child(name)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                if dir {
+                if path == this.world.root {
+                } else if dir {
                     if !this.open_dirs.remove(&path) {
                         this.open_dirs.insert(path.clone());
                     }

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub const TEXT: f32 = 15.;
+pub const TEXT: f32 = 14.;
 
 fn file(name: &str) -> Option<PathBuf> {
     // Picture runs always start the same way.
@@ -27,6 +27,16 @@ pub fn recent() -> Option<PathBuf> {
 
 pub fn set_recent(folder: &Path) {
     write("folder", format!("{}\n", folder.display()));
+    let mut all = recent_all();
+    all.retain(|f| f != folder);
+    all.insert(0, folder.to_path_buf());
+    write("folders", all.iter().take(12).map(|f| format!("{}\n", f.display())).collect());
+}
+
+/// The folders that were open, newest first.
+pub fn recent_all() -> Vec<PathBuf> {
+    let text = file("folders").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    text.lines().map(PathBuf::from).filter(|p| p.is_dir()).collect()
 }
 
 /// The UI scale and the text size.

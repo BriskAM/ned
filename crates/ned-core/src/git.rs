@@ -198,3 +198,25 @@ pub fn restore_all(dir: &Path, rev: &str) -> Result<()> {
     run(dir, &["restore", &format!("--source={rev}"), "--worktree", "--", "."])?;
     Ok(())
 }
+
+/// Moves to a branch, or makes it first. Git refuses when changes would be lost.
+pub fn switch(dir: &Path, branch: &str, create: bool) -> Result<()> {
+    let mut args = vec!["switch"];
+    if create {
+        args.push("-c");
+    }
+    args.push(branch);
+    run(dir, &args).map(drop)
+}
+
+/// The working folders of the repository, with their branch.
+pub fn worktrees(dir: &Path) -> Vec<(std::path::PathBuf, String)> {
+    let text = run(dir, &["worktree", "list", "--porcelain"]).unwrap_or_default();
+    text.split("\n\n")
+        .filter_map(|block| {
+            let path = block.lines().find_map(|l| l.strip_prefix("worktree "))?;
+            let branch = block.lines().find_map(|l| l.strip_prefix("branch refs/heads/")).unwrap_or("detached");
+            Some((path.into(), branch.to_string()))
+        })
+        .collect()
+}

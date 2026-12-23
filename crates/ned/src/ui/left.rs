@@ -189,7 +189,8 @@ impl Ned {
 
     fn file_tree(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         let mut items = Vec::new();
-        self.file_items(&self.world.root, 0, &mut items);
+        items.push((self.world.root.clone(), true, 0));
+        self.file_items(&self.world.root, 1, &mut items);
         uniform_list("files", items.len(), cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| range.filter_map(|i| items.get(i).map(|item| this.file_row(i, item, p, cx).w_full())).collect::<Vec<_>>()))
             .size_full()
             .into_any_element()

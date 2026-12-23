@@ -8,6 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::*;
+use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::*;
 use ned_core::{Id, World};
 use std::collections::HashMap;
@@ -81,6 +82,28 @@ fn peek(world: &World, id: Id, reason: Option<&str>, palette: Palette) -> Peek {
     Peek { title: note.title.clone().into(), kind: note.kind.title().into(), lines, palette }
 }
 
+/// How Markdown is laid out, with the measures of Zed's preview.
+pub(super) fn prose(p: Palette) -> TextViewStyle {
+    let mut style = TextViewStyle::default();
+    style.paragraph_gap = rems(1.);
+    // Zed steps its headings down by 30, 24, 20, 18, 16 and 14 on a body of 16.
+    style.heading_font_size = Some(std::sync::Arc::new(|level, _| {
+        let body = px(crate::theme::body_size());
+        body * match level {
+            1 => 1.875,
+            2 => 1.5,
+            3 => 1.25,
+            4 => 1.125,
+            5 => 1.,
+            _ => 0.875,
+        }
+    }));
+    style.table_cell = StyleRefinement::default().px(px(10.)).py(px(4.));
+    style.code_block = StyleRefinement::default().p_2().border_1().border_color(p.border).rounded_md().bg(p.editor);
+    style.inline_code.background_color = Some(p.text.opacity(0.08));
+    style
+}
+
 impl Ned {
     pub(super) fn center(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
         if self.panes.len() == 1 {
@@ -98,6 +121,19 @@ impl Ned {
         let focused = self.focused == index;
 
         let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_xs();
+        let arrow = |name: &'static str, glyph, back: bool, can: bool, cx: &mut Context<Self>| {
+            super::hint(icon_button((name, index), glyph, false, p), if back { "Back  ⌘[" } else { "Forward  ⌘]" })
+                .when(!can, |d| d.opacity(0.4))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.focused = index;
+                    this.step(back, cx);
+                }))
+        };
+        tabs = tabs.child(
+            div().flex().flex_none().h_full().items_center().px_1().border_r_1().border_b_1().border_color(p.border)
+                .child(arrow("back", IconName::ArrowLeft, true, !pane.back.is_empty(), cx))
+                .child(arrow("forward", IconName::ArrowRight, false, !pane.forward.is_empty(), cx)),
+        );
         for (i, tab) in pane.tabs.iter().enumerate() {
             let (path, changed) = match tab {
                 Tab::Note(path) | Tab::Asset(path) | Tab::File(path) => (path, false),
@@ -214,7 +250,7 @@ impl Ned {
                     .children(match pane.tab() {
                         Some(Tab::Note(path) | Tab::File(path)) if path.is_file() => {
                             let path = path.clone();
-                            Some(icon_button(("zed", index), IconName::ExternalLink, false, p).on_click(move |_, _, cx| super::files::open_in_zed(&path, cx)))
+                            Some(super::hint(icon_button(("zed", index), IconName::ExternalLink, false, p), "Open in Zed").on_click(move |_, _, cx| super::files::open_in_zed(&path, cx)))
                         }
                         _ => None,
                     })
@@ -429,7 +465,7 @@ impl Ned {
         let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
         let (links, path) = (folder.clone(), note.path.clone());
 
-        let view = TextView::markdown(("read", pane * 100_000 + id), text)
+        let view = TextView::markdown(("read", pane * 100_000 + id), text).style(prose(p))
             .selectable(true)
             .scrollable(true)
             .image_source(move |uri| {
@@ -462,7 +498,7 @@ impl Ned {
             .children(self.asset_strip(pane, id, p, cx))
             .children(self.people_line(pane, id, p, cx))
             .children(self.change_line(id, p))
-            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.7)).child(view));
+            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view));
         div().size_full().flex().justify_center().child(column)
     }
 }

@@ -7,6 +7,7 @@ pub mod files;
 pub mod graph;
 mod left;
 pub mod map;
+mod pickers;
 pub mod popup;
 mod scenes;
 mod right;
@@ -117,7 +118,18 @@ fn status_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palette)
 
 /// A floating list of choices. The caller places it.
 pub fn menu(p: Palette) -> Div {
-    div().absolute().w(rems(200./14.)).flex().flex_col().p_1().bg(p.panel).border_1().border_color(p.border).rounded_md().shadow_lg().text_xs().occlude()
+    popover(p).absolute().w(rems(200./14.)).p_1().text_xs()
+}
+
+/// The raised card under every floating list.
+pub fn popover(p: Palette) -> Div {
+    let shade = |y: f32, blur: f32, alpha: f32| BoxShadow { color: hsla(0., 0., 0., alpha), offset: point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(0.), inset: false };
+    div().flex().flex_col().bg(p.panel).border_1().border_color(p.border).rounded_lg().shadow(vec![shade(2., 3., 0.12), shade(3., 6., 0.08), shade(6., 12., 0.04)]).occlude()
+}
+
+/// Gives a button its hint.
+pub fn hint(button: Stateful<Div>, text: &'static str) -> Stateful<Div> {
+    button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx))
 }
 
 /// One choice in a menu, with a tick when it is on.
@@ -153,24 +165,29 @@ impl Ned {
                 .gap_2()
                 .pr_2()
                 .text_xs()
-                .child(div().pr_1().child(world))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_color(p.muted)
+                    chip("title-project", self.view_menu == Some(ViewMenu::Project), p)
+                        .text_color(if self.view_menu == Some(ViewMenu::Project) { p.accent } else { p.text })
+                        .child(world)
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Project, window, cx))),
+                )
+                .child(
+                    chip("title-branch", self.view_menu == Some(ViewMenu::Branch), p)
+                        .when(self.view_menu == Some(ViewMenu::Branch), |d| d.text_color(p.accent))
                         .child(icon(IconName::GitBranch, p.muted))
-                        .child(self.git.status.branch.clone()),
+                        .child(self.git.status.branch.clone())
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Branch, window, cx))),
                 )
                 .child(self.view_switch(p, cx))
                 .child(div().flex_1())
                 .child(
-                    icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p)
+                    hint(icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p), "Theme")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|this, _, _, cx| this.pick_theme(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Theme, window, cx))),
                 )
-                .child(icon_button("title-search", IconName::Search, false, p).on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
+                .child(hint(icon_button("title-search", IconName::Search, false, p), "Search  ⌘K").on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
         )
     }
 
@@ -201,13 +218,13 @@ impl Ned {
     }
 
     fn view_choices(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> AnyElement {
-        if which == ViewMenu::Theme {
-            return self.theme_choices(p, cx).into_any_element();
+        if !matches!(which, ViewMenu::Timeline | ViewMenu::AsOf) {
+            return self.picker_view(which, p, cx);
         }
         let view = self.world.view.clone();
         // The chapter list comes from the whole story, not from the view.
         let choices: Vec<(String, View)> = match which {
-            ViewMenu::Theme => Vec::new(),
+            ViewMenu::Theme | ViewMenu::Project | ViewMenu::Branch => Vec::new(),
             ViewMenu::Timeline => std::iter::once(None)
                 .chain(self.world.alternates.iter().cloned().map(Some))
                 .map(|a| (a.clone().unwrap_or_else(|| "Canon".into()), View { alternate: a, as_of: view.as_of.clone() }))
@@ -234,25 +251,6 @@ impl Ned {
             .into_any_element()
     }
 
-    fn theme_choices(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let chosen = crate::theme::choice(cx);
-        let mut list = menu(p).top(rems(34./14.)).right(rems(8./14.)).w(rems(240./14.));
-        for (i, name) in crate::theme::names(cx).into_iter().enumerate() {
-            let on = name == chosen;
-            list = list.child(menu_row(("theme", i), on, p).child(name.clone()).on_click(cx.listener(move |this, _, window, cx| this.set_theme(&name, window, cx))));
-        }
-        // The menu stays open, so that themes can be tried one after another.
-        div()
-            .id("theme-shade")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.view_menu = None;
-                cx.notify();
-            }))
-            .child(list)
-    }
 
     /// The right click menu of a file in the tree.
     fn row_choices(&self, path: std::path::PathBuf, at: Point<Pixels>, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -445,6 +443,7 @@ impl Render for Ned {
         }
         let p = self.palette(cx);
         self.viewport = window.viewport_size();
+        crate::theme::set_body_size(self.text_size);
         self.load_views(window, cx);
 
         let zoom = self.ui_scale;

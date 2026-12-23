@@ -64,6 +64,7 @@ impl Pane {
 pub enum RightMode {
     Links,
     Git,
+    History,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -86,6 +87,8 @@ pub enum ViewMenu {
     Timeline,
     AsOf,
     Theme,
+    Project,
+    Branch,
 }
 
 /// What git says, read away from the UI thread.
@@ -136,6 +139,8 @@ pub struct Ned {
     pub search_open: bool,
     pub search: Entity<InputState>,
     pub selected: usize,
+    /// The search box of the open picker.
+    pub picker: Entity<InputState>,
     pub commit_message: Entity<InputState>,
     pub git: GitData,
     pub travel_from: Option<PathBuf>,
@@ -215,9 +220,15 @@ impl Ned {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, f file, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
+        let picker = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
         let subscriptions = vec![
+            cx.subscribe_in(&picker, window, |this, _, event, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.accept_picker(window, cx),
+                _ => {}
+            }),
             cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
                     this.accept_name(window, cx);
@@ -285,6 +296,7 @@ impl Ned {
             _reload: Task::ready(()),
             git_task: None,
             _subscriptions: subscriptions,
+            picker,
             popups: Vec::new(),
             popup_drag: None,
             maps: Default::default(),
@@ -451,13 +463,6 @@ impl Ned {
     }
 
     /// Shows another timeline or another point of the story.
-    /// Opens or closes the list of themes, read fresh from disk.
-    pub fn pick_theme(&mut self, cx: &mut Context<Self>) {
-        crate::theme::reload(cx);
-        self.view_menu = if self.view_menu == Some(ViewMenu::Theme) { None } else { Some(ViewMenu::Theme) };
-        cx.notify();
-    }
-
     pub fn set_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         crate::theme::choose(name, cx);
         self.theme_terminal(cx);
@@ -534,7 +539,7 @@ impl Ned {
         cx.notify();
     }
 
-    fn step(&mut self, back: bool, cx: &mut Context<Self>) {
+    pub fn step(&mut self, back: bool, cx: &mut Context<Self>) {
         let pane = &mut self.panes[self.focused];
         let next = if back { pane.back.pop() } else { pane.forward.pop() };
         let Some(next) = next else { return };
@@ -1030,37 +1035,39 @@ impl Ned {
         picture != self.map_flipped.contains(&note.path)
     }
 
-    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            let _ = this.update_in(cx, |this, _, cx| {
-                if let Ok(world) = World::open(&path) {
-                    this.layout = crate::ui::graph::layout(&world);
-                    this.chapter_titles = titles(&world);
-                    this.world = world;
-                    this.forget_pages();
-                    this.map_images.borrow_mut().clear();
-                    this.popups.clear();
-                    this.views.clear();
-                    this.docs.clear();
-                    this.folds.clear();
-                    this.source.clear();
-                    this.open_dirs.clear();
-                    this.listing.borrow_mut().clear();
-                    this.panes = vec![Pane::default()];
-                    this.focused = 0;
-                    this.watch(cx);
-                    crate::settings::set_recent(&this.world.root);
-                    if let Some(id) = this.world.notes.first().map(|n| n.id) {
-                        this.open(id, cx);
-                    }
-                    cx.notify();
-                }
-            });
+            let _ = this.update_in(cx, |this, _, cx| this.load_folder(&path, cx));
         })
         .detach();
+    }
+
+    pub fn load_folder(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Ok(world) = World::open(path) else { return };
+        self.layout = crate::ui::graph::layout(&world);
+        self.chapter_titles = titles(&world);
+        self.world = world;
+        self.forget_pages();
+        self.map_images.borrow_mut().clear();
+        self.popups.clear();
+        self.views.clear();
+        self.docs.clear();
+        self.folds.clear();
+        self.source.clear();
+        self.open_dirs.clear();
+        self.listing.borrow_mut().clear();
+        self.panes = vec![Pane::default()];
+        self.focused = 0;
+        self.watch(cx);
+        crate::settings::set_recent(&self.world.root);
+        if let Some(id) = self.world.notes.first().map(|n| n.id) {
+            self.open(id, cx);
+        }
+        self.refresh_git(cx);
+        cx.notify();
     }
 
     /// Attaches the keyboard actions to the root element.
@@ -1138,7 +1145,7 @@ impl Ned {
                 this.save(&path, false, cx);
             }
         }))
-        .on_action(cx.listener(|this, _: &PickTheme, _, cx| this.pick_theme(cx)))
+        .on_action(cx.listener(|this, _: &PickTheme, window, cx| this.pick(ViewMenu::Theme, window, cx)))
         .on_action(cx.listener(|this, _: &Checkpoint, _, cx| {
             this.checkpoint("Checkpoint", cx);
         }))

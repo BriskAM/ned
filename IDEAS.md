@@ -86,3 +86,4 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Open the last folder | done |
 | Jujutsu | not now: plain git checkpoints instead |
 | Themes: One, macOS Classic, Dracula and your own files | done |
+| Zed-like pickers, git panel, fonts and Markdown layout | done |

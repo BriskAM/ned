@@ -1,0 +1,189 @@
+//! The lists that drop from the title bar: a search box, rows in sections and
+//! actions at the foot, the way Zed lays out its pickers.
+
+use super::{icon, popover, row};
+use crate::app::{Ned, ViewMenu};
+use crate::theme::Palette;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::Input;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ned_core::git;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub enum Pick {
+    Folder(PathBuf),
+    Branch(String),
+    NewBranch(String),
+    Theme(String),
+}
+
+pub struct Entry {
+    section: &'static str,
+    title: String,
+    detail: String,
+    chosen: bool,
+    pick: Pick,
+}
+
+fn short(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    match std::env::var("HOME") {
+        Ok(home) if text.starts_with(&home) => text.replacen(&home, "~", 1),
+        _ => text,
+    }
+}
+
+impl Ned {
+    /// Opens one of the pickers, or closes it when it is the open one.
+    pub fn pick(&mut self, which: ViewMenu, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view_menu == Some(which) {
+            self.view_menu = None;
+            self.focus.focus(window, cx);
+        } else {
+            if which == ViewMenu::Theme {
+                crate::theme::reload(cx);
+            }
+            self.refresh_git(cx);
+            self.view_menu = Some(which);
+            self.picker.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.focus(window, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn pick_entries(&self, which: ViewMenu, cx: &App) -> Vec<Entry> {
+        let typed = self.picker.read(cx).value().trim().to_string();
+        let wanted = typed.to_lowercase();
+        let entry = |section, title: String, detail: String, chosen, pick| Entry { section, title, detail, chosen, pick };
+        let mut out = Vec::new();
+        match which {
+            ViewMenu::Project => {
+                let here = &self.world.root;
+                for (path, branch) in git::worktrees(here) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let chosen = path == *here;
+                    out.push(entry("Worktrees", name, format!("{branch}  ·  {}", short(&path)), chosen, Pick::Folder(path)));
+                }
+                for path in crate::settings::recent_all().into_iter().filter(|p| p != here) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    out.push(entry("Recent", name, short(&path), false, Pick::Folder(path)));
+                }
+            }
+            ViewMenu::Branch => {
+                let status = &self.git.status;
+                for branch in &status.branches {
+                    out.push(entry("Branches", branch.clone(), String::new(), *branch == status.branch, Pick::Branch(branch.clone())));
+                }
+            }
+            ViewMenu::Theme => {
+                let choice = crate::theme::choice(cx);
+                for name in crate::theme::names(cx) {
+                    out.push(entry("Themes", name.clone(), String::new(), name == choice, Pick::Theme(name)));
+                }
+            }
+            ViewMenu::Timeline | ViewMenu::AsOf => {}
+        }
+        out.retain(|e| e.title.to_lowercase().contains(&wanted));
+        if which == ViewMenu::Branch && !typed.is_empty() && !self.git.status.branches.contains(&typed) {
+            out.push(entry("Branches", format!("Create branch {typed}"), String::new(), false, Pick::NewBranch(typed)));
+        }
+        out
+    }
+
+    /// Takes the first row, on Enter.
+    pub fn accept_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(which) = self.view_menu else { return };
+        if let Some(first) = self.pick_entries(which, cx).into_iter().next() {
+            self.take(first.pick, window, cx);
+        }
+    }
+
+    fn take(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        match pick {
+            // The theme list stays open, so that themes can be tried in turn.
+            Pick::Theme(name) => return self.set_theme(&name, window, cx),
+            Pick::Folder(path) if path != self.world.root => {
+                self.settle(self.unsaved(), window, cx, move |this, _, cx| this.load_folder(&path, cx));
+            }
+            Pick::Folder(_) => {}
+            Pick::Branch(name) => self.switch_branch(name, false, cx),
+            Pick::NewBranch(name) => self.switch_branch(name, true, cx),
+        }
+        self.view_menu = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn switch_branch(&mut self, name: String, create: bool, cx: &mut Context<Self>) {
+        if !self.unsaved().is_empty() {
+            return self.say("Save your files first, then change the branch.", cx);
+        }
+        match git::switch(&self.world.root, &name, create) {
+            Ok(()) => self.say(format!("On branch {name}."), cx),
+            Err(error) => self.say(format!("{error:#}").lines().next().unwrap_or_default().to_string(), cx),
+        }
+        self.refresh_git(cx);
+    }
+
+    pub(super) fn picker_view(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let entries = self.pick_entries(which, cx);
+        let mut list = div().id("picker-list").flex().flex_col().py_1().max_h(rems(360./13.)).overflow_y_scroll();
+        if entries.is_empty() {
+            list = list.child(div().px_3().py_1().text_color(p.muted).child("No match"));
+        }
+        let mut section = "";
+        for (i, entry) in entries.into_iter().enumerate() {
+            if entry.section != section {
+                section = entry.section;
+                list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_xs().text_color(p.muted).child(section));
+            }
+            let two = !entry.detail.is_empty();
+            let pick = entry.pick.clone();
+            list = list.child(
+                row(("pick", i), p)
+                    .mx_1()
+                    .rounded_sm()
+                    .when(two, |d| d.h(rems(38./13.)))
+                    .when(i == 0 && !self.picker.read(cx).value().is_empty(), |d| d.bg(p.active))
+                    .child(div().flex().flex_none().w(rems(14./13.)).when(entry.chosen, |d| d.child(icon(IconName::Check, p.accent))))
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(entry.title).when(two, |d| d.child(div().text_xs().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
+                    .on_click(cx.listener(move |this, _, window, cx| this.take(pick.clone(), window, cx))),
+            );
+        }
+        let mut card = popover(p)
+            .id("picker")
+            .absolute()
+            .top(rems(34./13.))
+            .w(rems(if which == ViewMenu::Theme { 260. } else { 360. } / 13.))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(div().px_2().py_1().border_b_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
+            .child(list);
+        card = match which {
+            ViewMenu::Theme => card.right(rems(8./13.)),
+            _ => card.left(px(if which == ViewMenu::Project { 76. } else { 140. } * crate::theme::scale())),
+        };
+        if which == ViewMenu::Project {
+            card = card.child(div().flex().flex_col().py_1().border_t_1().border_color(p.border).child(row("open-folder", p).mx_1().rounded_sm().child(icon(IconName::FolderOpen, p.muted)).child("Open Folder…").on_click(cx.listener(|this, _, window, cx| {
+                this.view_menu = None;
+                this.settle(this.unsaved(), window, cx, |this, window, cx| this.open_folder(window, cx));
+                cx.notify();
+            }))));
+        }
+        div()
+            .id("picker-shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.view_menu = None;
+                this.focus.focus(window, cx);
+                cx.notify();
+            }))
+            .child(card)
+            .into_any_element()
+    }
+}
