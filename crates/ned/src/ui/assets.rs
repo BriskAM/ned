@@ -42,10 +42,10 @@ impl Ned {
             .flex_none()
             .flex_col()
             .gap_0p5()
-            .w(px(side))
+            .w(rems(side / 14.))
             .cursor_pointer()
-            .child(div().flex().items_center().justify_center().size(px(side)).rounded_sm().bg(p.panel).border_1().border_color(if playing { p.accent } else { p.border }).overflow_hidden().child(picture))
-            .child(div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(10.)).text_color(p.muted).child(name(&asset.path)))
+            .child(div().flex().items_center().justify_center().size(rems(side / 14.)).rounded_sm().bg(p.panel).border_1().border_color(if playing { p.accent } else { p.border }).overflow_hidden().child(picture))
+            .child(div().w_full().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(rems(10./14.)).text_color(p.muted).child(name(&asset.path)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 // A sound plays where it is. ⌘ opens its page.
                 if event.modifiers().platform {
@@ -116,7 +116,7 @@ impl Ned {
         let Some(asset) = self.world.assets.iter().find(|a| a.path == *path) else {
             return div().p_8().text_color(p.muted).child("This file is gone.").into_any_element();
         };
-        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(px(28.)).px_3().text_xs().child(icon(media_icon(asset.media), p.muted)).child(name(path));
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(28./14.)).px_3().text_xs().child(icon(media_icon(asset.media), p.muted)).child(name(path));
         if let Some(note) = asset.note {
             bar = bar.child(chip(("owner", slot), false, p).child(self.world.note(note).title.clone()).on_click(cx.listener(move |this, _, _, cx| this.open_popup(note, cx))));
         }
@@ -139,8 +139,8 @@ impl Ned {
             }
             Media::Video => {
                 let file = path.clone();
-                let still = self.thumb(path, Media::Video, cx).map(|t| div().w_full().h(px(270.)).child(img(t).size_full().object_fit(ObjectFit::Contain)));
-                div().flex().flex_col().w_full().max_w(px(480.)).px_4().items_center().gap_3().children(still).child(chip(("watch", slot), false, p).border_1().border_color(p.border).child("Play in Quick Look").on_click(move |_, _, _| quick_look(&file)))
+                let still = self.thumb(path, Media::Video, cx).map(|t| div().w_full().h(rems(270./14.)).child(img(t).size_full().object_fit(ObjectFit::Contain)));
+                div().flex().flex_col().w_full().max_w(rems(480./14.)).px_4().items_center().gap_3().children(still).child(chip(("watch", slot), false, p).border_1().border_color(p.border).child("Play in Quick Look").on_click(move |_, _, _| quick_look(&file)))
             }
         };
         div().size_full().flex().flex_col().child(bar).child(div().flex_1().flex().items_center().justify_center().child(body)).into_any_element()

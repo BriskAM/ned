@@ -69,6 +69,12 @@ pub fn tags_in(value: &str) -> Vec<String> {
 
 /// The text of a note with these tags. Only the `Tags:` line changes.
 pub fn with_tags(text: &str, tags: &[String]) -> String {
+    let listed_line = crate::front::body(text).lines().any(|l| l.to_ascii_lowercase().starts_with("- tags:"));
+    if !listed_line {
+        if let Some(out) = crate::front::with_tags(text, tags) {
+            return out;
+        }
+    }
     let fields = md::parse(text).fields;
     // An empty `- Tags:` line from a template counts too.
     let old = text.split_inclusive('\n').position(|l| l.to_ascii_lowercase().starts_with("- tags:"));

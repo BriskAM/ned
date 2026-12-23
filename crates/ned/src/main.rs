@@ -2,6 +2,7 @@ mod app;
 mod cli;
 mod media;
 mod scaffold;
+mod settings;
 #[cfg(feature = "shot")]
 mod shot;
 mod theme;
@@ -12,7 +13,23 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, NextTab, PrevTab]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, NextTab, PrevTab]);
+
+/// Sent by the fold mark of a heading.
+#[derive(Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = ned, no_json)]
+pub struct ToggleFold {
+    pub path: PathBuf,
+    pub key: String,
+}
+
+/// Sent by a link to a file of the world.
+#[derive(Clone, PartialEq, gpui_kit::Action)]
+#[action(namespace = ned, no_json)]
+pub struct OpenPath {
+    pub path: PathBuf,
+    pub tab: bool,
+}
 
 /// Sent by a link in the reading view.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -29,6 +46,9 @@ fn main() {
         std::process::exit(cli::run(&args));
     }
     let root = args.first().map(PathBuf::from).unwrap_or_else(default_root);
+
+    let (ui, _) = settings::load();
+    theme::set_scale(ui);
 
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
@@ -50,6 +70,10 @@ fn main() {
             KeyBinding::new("cmd-=", ZoomIn, None),
             KeyBinding::new("cmd--", ZoomOut, None),
             KeyBinding::new("cmd-0", ZoomReset, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new("cmd-alt-=", UiZoomIn, None),
+            KeyBinding::new("cmd-alt--", UiZoomOut, None),
+            KeyBinding::new("cmd-alt-0", UiZoomReset, None),
             KeyBinding::new("cmd-shift-]", NextTab, None),
             KeyBinding::new("cmd-shift-[", PrevTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
@@ -59,6 +83,19 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![
             Menu { name: "ned".into(), items: vec![MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Quit ned", Quit)], disabled: false },
+            Menu {
+                name: "View".into(),
+                items: vec![
+                    MenuItem::action("Zoom Text In", ZoomIn),
+                    MenuItem::action("Zoom Text Out", ZoomOut),
+                    MenuItem::action("Actual Text Size", ZoomReset),
+                    MenuItem::separator(),
+                    MenuItem::action("Zoom UI In", UiZoomIn),
+                    MenuItem::action("Zoom UI Out", UiZoomOut),
+                    MenuItem::action("Actual UI Size", UiZoomReset),
+                ],
+                disabled: false,
+            },
         ]);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
 

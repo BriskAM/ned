@@ -6,18 +6,13 @@ use std::path::{Path, PathBuf};
 
 pub const FORMATS: &str = include_str!("../template/AGENTS.md");
 
-const FILES: [(&str, &str); 12] = [
+const FILES: [(&str, &str); 7] = [
     ("AGENTS.md", FORMATS),
     ("world/reference/Calendar.md", include_str!("../template/Calendar.md")),
     ("world/reference/Routes.md", include_str!("../template/Routes.md")),
     ("world/reference/Travel Modes.md", include_str!("../template/Travel Modes.md")),
     ("world/reference/Timeline.md", include_str!("../template/Timeline.md")),
     ("world/reference/Tags.md", include_str!("../template/Tags.md")),
-    ("scripts/README.md", include_str!("../template/scripts/README.md")),
-    ("scripts/check.sh", include_str!("../template/scripts/check.sh")),
-    ("scripts/travel.sh", include_str!("../template/scripts/travel.sh")),
-    ("scripts/view.sh", include_str!("../template/scripts/view.sh")),
-    ("scripts/rename.sh", include_str!("../template/scripts/rename.sh")),
     ("rules/Writing.md", include_str!("../template/Writing.md")),
 ];
 
@@ -44,11 +39,6 @@ pub fn init(root: &Path) -> Result<Vec<PathBuf>, String> {
     for (name, text) in FILES {
         let path = root.join(name);
         if write_new(&path, text)? {
-            #[cfg(unix)]
-            if name.ends_with(".sh") {
-                use std::os::unix::fs::PermissionsExt as _;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-            }
             made.push(path);
         }
     }

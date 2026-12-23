@@ -109,20 +109,30 @@ impl Ned {
             .flex_none()
             .items_center()
             .gap_1p5()
-            .h(px(30.))
+            .h(rems(30./14.))
             .pl_3()
             .pr_1p5()
             .text_xs()
             .text_color(p.muted)
             .border_b_1()
             .border_color(p.border)
-            .child(format!("By {by}"));
+            .children([("World", false), ("Files", true)].into_iter().map(|(label, files)| {
+                chip(label, self.show_files == files, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                    this.show_files = files;
+                    this.filter_menu = false;
+                    cx.notify();
+                }))
+            }))
+            .when(!self.show_files && self.group_by != GroupBy::Kind, |d| d.child(format!("by {by}")));
+        if self.show_files {
+            return head;
+        }
         if let Some(tag) = self.tag_filter.clone() {
             let colour = p.named(self.world.tag_colour(&tag));
             head = head.child(
                 chip("tag-on", false, p)
                     .text_color(p.text)
-                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(div().size(rems(6./14.)).rounded_full().bg(colour))
                     .child(tag.clone())
                     .child(icon(IconName::X, p.muted))
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
@@ -135,7 +145,7 @@ impl Ned {
     }
 
     fn filter_menu(&self, p: Palette, cx: &mut Context<Self>) -> Div {
-        let mut list = menu(p).top(px(30.)).right(px(4.)).child(caption("Group by", p).pt_1());
+        let mut list = menu(p).top(rems(30./14.)).right(rems(4./14.)).child(caption("Group by", p).pt_1());
         for (i, (label, name)) in WAYS.iter().enumerate() {
             let by = GroupBy::parse(name);
             list = list.child(menu_row(("group-by", i), self.group_by == by, p).child(*label).on_click(cx.listener(move |this, _, _, cx| {
@@ -153,7 +163,7 @@ impl Ned {
             let colour = p.named(self.world.tag_colour(&tag));
             list = list.child(
                 menu_row(("tag", i), on, p)
-                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(div().size(rems(6./14.)).rounded_full().bg(colour))
                     .child(tag.clone())
                     .child(div().flex_1())
                     .child(div().text_color(p.muted).child(count.to_string()))
@@ -165,11 +175,19 @@ impl Ned {
         }
         list.on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
             // The button closes the menu itself.
-            if event.position.y > px(70.) || event.position.x > px(440.) {
+            if event.position.y > px(70. * crate::theme::scale()) || event.position.x > px(440. * crate::theme::scale()) {
                 this.filter_menu = false;
                 cx.notify();
             }
         }))
+    }
+
+    fn file_tree(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let mut items = Vec::new();
+        self.file_items(&self.world.root, 0, &mut items);
+        uniform_list("files", items.len(), cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| range.filter_map(|i| items.get(i).map(|item| this.file_row(i, item, p, cx).w_full())).collect::<Vec<_>>()))
+            .size_full()
+            .into_any_element()
     }
 
     pub(super) fn left(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -182,6 +200,7 @@ impl Ned {
             }),
         )
         .size_full();
+        let list = if self.show_files { self.file_tree(p, cx) } else { list.into_any_element() };
         div()
             .size_full()
             .relative()
@@ -221,7 +240,7 @@ impl Ned {
                 let key = name.to_string();
                 row(("item", i), p)
                     .child(icon(if *open { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
-                    .when_some(colour.as_ref(), |d, c| d.child(div().flex_none().size(px(8.)).rounded_full().bg(p.named(c))))
+                    .when_some(colour.as_ref(), |d, c| d.child(div().flex_none().size(rems(8./14.)).rounded_full().bg(p.named(c))))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(p.muted).child(count.to_string()))

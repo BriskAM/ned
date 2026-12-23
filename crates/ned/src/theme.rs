@@ -3,6 +3,7 @@
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 use ned_core::Kind;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -94,6 +95,17 @@ impl Palette {
     }
 }
 
+static SCALE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// The UI zoom. 1 is the normal size.
+pub fn scale() -> f32 {
+    f32::from_bits(SCALE.load(Ordering::Relaxed))
+}
+
+pub fn set_scale(scale: f32) {
+    SCALE.store(scale.to_bits(), Ordering::Relaxed);
+}
+
 /// Follows the system appearance, and matches the widgets to the palette.
 pub fn apply(cx: &mut App) {
     let dark = match std::env::var("NED_THEME").as_deref() {
@@ -105,7 +117,8 @@ pub fn apply(cx: &mut App) {
     let p = Palette::get(dark);
     // `update` also rebuilds the text view styles that come from these colours.
     Theme::update(cx, |theme| {
-        theme.font_size = px(14.);
+        theme.font_size = px(14. * scale());
+        theme.mono_font_size = px(13. * scale());
         theme.colors.background = p.editor;
         theme.colors.foreground = p.text;
         theme.colors.muted = p.panel;
@@ -126,5 +139,10 @@ pub fn apply(cx: &mut App) {
         theme.colors.table_head_foreground = p.muted;
         theme.colors.table_row_border = p.border;
         theme.colors.table_hover = p.hover;
+        // The code view sits on the same ground as a note, gutter included.
+        let mut code = (*theme.highlight_theme).clone();
+        code.style.editor_background = Some(p.editor);
+        code.style.editor_active_line = Some(p.hover.opacity(0.5));
+        theme.highlight_theme = std::sync::Arc::new(code);
     });
 }

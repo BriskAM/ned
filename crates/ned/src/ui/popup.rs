@@ -55,7 +55,8 @@ impl Ned {
     }
 
     pub(super) fn popup_views(&self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let height = HEIGHT.min(f32::from(self.viewport.height) - 120.);
+        let height = (HEIGHT * self.ui_scale).min(f32::from(self.viewport.height) - 120.);
+        let width = (WIDTH * self.ui_scale).min(f32::from(self.viewport.width) - 40.);
         let mut out = Vec::new();
         for (i, popup) in self.popups.iter().enumerate() {
             let (title, glyph, colour) = match &popup.tab {
@@ -72,6 +73,7 @@ impl Ned {
                     };
                     (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), glyph, p.muted)
                 }
+                Tab::File(path) => (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), IconName::File, p.muted),
                 Tab::Diff { .. } => continue,
             };
             let head = div()
@@ -80,7 +82,7 @@ impl Ned {
                 .flex_none()
                 .items_center()
                 .gap_1p5()
-                .h(px(30.))
+                .h(rems(30./14.))
                 .pl_2p5()
                 .pr_1()
                 .bg(p.panel)
@@ -101,6 +103,7 @@ impl Ned {
                 .child(icon_button(("popup-close", i), IconName::X, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.close_popup(i, cx))));
             let body = match &popup.tab {
                 Tab::Asset(path) => self.asset_view(100 + i, path, p, cx),
+                Tab::File(path) => self.file_view(100 + i, path, p, cx),
                 Tab::Note(path) | Tab::Diff { path, .. } => match self.world.find_path(path) {
                     Some(id) => self.note_body(100 + i, id, p, cx),
                     None => continue,
@@ -111,7 +114,7 @@ impl Ned {
                     .absolute()
                     .left(popup.at.x)
                     .top(popup.at.y)
-                    .w(px(WIDTH))
+                    .w(px(width))
                     .h(px(height))
                     .flex()
                     .flex_col()

@@ -14,7 +14,11 @@ This is an early prototype.
 - Viewers for pictures, sound and video. A folder such as `assets/references/<note name>/` ties files to a note.
 - A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins and zoom.
 - Checks for broken links, one-way relations, date conflicts and impossible journeys.
-- A structure page for agents, and a few scripts for the jobs that must be computed.
+- A viewer only, like Obsidian. An agent that works in the folder does not have to know about ned: the world is plain Markdown, and the rules that ned reads are in the hidden `.ned/rules.md`.
+- A Files view of the whole folder, with highlighted source code. Unknown files open in their own app.
+- YAML headers: shown as a table of properties, with `tags`, `aliases` and `[[links]]`.
+- Headings fold. Any Markdown file can be shown as its source.
+- Two zoom levels, one for the text and one for the rest of the window.
 
 ## Run it
 
@@ -27,7 +31,7 @@ sh scripts/bundle.sh                       # builds target/ned.app
 ```
 
 Make a new world with `ned init <folder>`. `ned formats` prints how the files are written.
-The scripts in a world use these commands: `ned help` lists them.
+There are also a few commands for you, such as `ned check` and `ned travel`: `ned help` lists them.
 
 ## Keys
 
@@ -44,6 +48,8 @@ The scripts in a world use these commands: `ned help` lists them.
 | ⌃Tab, ⇧⌘] | Next tab |
 | Pinch, ⌘ scroll | Zoom a map |
 | ⌘=, ⌘-, ⌘0 | Zoom the map or the text |
+| ⌥⌘=, ⌥⌘-, ⌥⌘0 | Zoom the rest of the window |
+| Click ▾ on a heading | Fold or open the section |
 | ⇧⌘O | Open a folder |
 
 ## Layout

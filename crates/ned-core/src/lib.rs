@@ -2,6 +2,8 @@
 //! command give the same answers.
 
 pub mod assets;
+pub mod fold;
+pub mod front;
 pub mod git;
 pub mod md;
 pub mod names;
@@ -170,7 +172,7 @@ impl World {
             let aliases = parsed
                 .fields
                 .iter()
-                .filter(|f| f.key.eq_ignore_ascii_case("Also known as") || f.key.eq_ignore_ascii_case("Aliases"))
+                .filter(|f| ["Also known as", "Aliases", "Alias"].iter().any(|k| f.key.eq_ignore_ascii_case(k)))
                 .flat_map(|f| f.value.split(','))
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty())
@@ -396,7 +398,9 @@ impl World {
         }
         spans.sort_by_key(|s| s.0.start);
         let mut out = String::with_capacity(note.text.len() * 2);
-        let mut at = 0;
+        // The header is shown as a table of properties, not as its source.
+        let header = front::split(&note.text).map_or(0, |(_, at)| at);
+        let mut at = header;
         for (range, replacement) in spans {
             if range.start < at {
                 continue;
@@ -406,7 +410,27 @@ impl World {
             at = range.end;
         }
         out.push_str(&note.text[at..]);
+        if header > 0 {
+            let table = self.properties(&note.text);
+            // Under the title, when the note starts with one.
+            let start = out.len() - out.trim_start().len();
+            let at = if out[start..].starts_with("# ") { out[start..].find('\n').map_or(out.len(), |i| start + i + 1) } else { 0 };
+            out.insert_str(at, &table);
+        }
         out
+    }
+
+    /// The header of a note as a Markdown table with working links.
+    pub fn properties(&self, text: &str) -> String {
+        let Some((yaml, _)) = front::split(text) else { return String::new() };
+        let mut rows = String::new();
+        for field in front::fields(yaml) {
+            if field.key.eq_ignore_ascii_case("tags") || field.value.is_empty() {
+                continue;
+            }
+            rows.push_str(&format!("| {} | {} |\n", field.key.replace('|', "\\|"), self.linked_text(&field.value.replace('|', "\\|"))));
+        }
+        if rows.is_empty() { rows } else { format!("\n| Property | Value |\n|---|---|\n{rows}\n") }
     }
 }
 

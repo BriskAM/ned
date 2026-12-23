@@ -9,20 +9,20 @@ use ned_core::{Id, Kind, travel};
 
 /// One line of the timeline: when, a dot on the rail, what, and who.
 fn moment(id: impl Into<ElementId>, when: String, what: String, who: String, scene: bool, p: Palette) -> Stateful<Div> {
-    let dot = div().size(px(7.)).rounded_full().border_1().border_color(if scene { p.accent } else { p.muted }).bg(if scene { p.editor } else { p.muted });
+    let dot = div().size(rems(7./14.)).rounded_full().border_1().border_color(if scene { p.accent } else { p.muted }).bg(if scene { p.editor } else { p.muted });
     row(id, p)
         .gap_3()
-        .child(div().flex_none().w(px(150.)).flex().justify_end().text_xs().text_color(p.muted).child(when))
+        .child(div().flex_none().w(rems(150./14.)).flex().justify_end().text_xs().text_color(p.muted).child(when))
         .child(
             div()
                 .relative()
                 .flex()
                 .flex_none()
-                .w(px(9.))
+                .w(rems(9./14.))
                 .h_full()
                 .items_center()
                 .justify_center()
-                .child(div().absolute().top_0().bottom_0().left(px(4.)).w(px(1.)).bg(p.border))
+                .child(div().absolute().top_0().bottom_0().left(rems(4./14.)).w(px(1.)).bg(p.border))
                 .child(div().relative().child(dot)),
         )
         .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(what))
@@ -40,7 +40,7 @@ pub(super) fn hours(value: f64) -> String {
 
 impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div().flex().flex_none().items_center().gap_0p5().h(px(30.)).px_1p5().bg(p.panel).border_b_1().border_color(p.border).text_xs();
+        let mut tabs = div().flex().flex_none().items_center().gap_0p5().h(rems(30./14.)).px_1p5().bg(p.panel).border_b_1().border_color(p.border).text_xs();
         for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
             tabs = tabs.child(chip(label, self.bottom == tab, p).child(label).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
@@ -161,9 +161,9 @@ impl Ned {
             })));
         }
 
-        let cell = || div().flex_none().w(px(110.));
+        let cell = || div().flex_none().w(rems(110./14.));
         let mut table = div().id("travel-table").flex_1().min_w_0().flex().flex_col().overflow_y_scroll().px_1();
-        let mut header = div().flex().gap_1p5().px_2().text_xs().text_color(p.muted).child(div().flex_none().w(px(160.)).child("To"));
+        let mut header = div().flex().gap_1p5().px_2().text_xs().text_color(p.muted).child(div().flex_none().w(rems(160./14.)).child("To"));
         for mode in modes {
             header = header.child(cell().child(mode.name.clone()));
         }
@@ -178,7 +178,7 @@ impl Ned {
         to_each.sort_by(|a, b| a.0.unwrap_or(f64::MAX).total_cmp(&b.0.unwrap_or(f64::MAX)));
         for (i, (best, to)) in to_each.into_iter().take(60).enumerate() {
             let path = self.world.note(to).path.clone();
-            let mut line = row(("to", i), p).when(target == Some(to), |d| d.bg(p.active)).child(div().flex_none().w(px(160.)).child(self.world.note(to).title.clone()));
+            let mut line = row(("to", i), p).when(target == Some(to), |d| d.bg(p.active)).child(div().flex_none().w(rems(160./14.)).child(self.world.note(to).title.clone()));
             for reach in &by_mode {
                 let text = reach.to(&self.world, to).map_or("·".to_string(), |t| hours(t.hours));
                 line = line.child(cell().text_color(p.muted).child(text));
@@ -189,7 +189,7 @@ impl Ned {
             })));
         }
 
-        let mut detail = div().id("travel-legs").flex_none().w(px(270.)).flex().flex_col().overflow_y_scroll().border_l_1().border_color(p.border).px_1();
+        let mut detail = div().id("travel-legs").flex_none().w(rems(270./14.)).flex().flex_col().overflow_y_scroll().border_l_1().border_color(p.border).px_1();
         match target.and_then(|to| any.to(&self.world, to).map(|t| (to, t))) {
             Some((to, trip)) => {
                 detail = detail.child(caption(format!("To {}: {}, {} day(s)", self.world.note(to).title, hours(trip.hours), trip.days), p));

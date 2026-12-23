@@ -61,10 +61,20 @@ pub fn parse(text: &str) -> Parsed {
     let mut table: Option<Table> = None;
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
 
+    let mut header = 0;
+    if let Some((yaml, at)) = crate::front::split(text) {
+        header = at;
+        out.fields = crate::front::fields(yaml);
+    }
+
     for (number, raw) in lines.iter().enumerate() {
         let line = raw.trim_end_matches(['\n', '\r']);
         let start = offset;
         offset += raw.len();
+        if start < header {
+            wiki_links(line, start, &mut out.links);
+            continue;
+        }
         if line.trim_start().starts_with("```") {
             fenced = !fenced;
         }

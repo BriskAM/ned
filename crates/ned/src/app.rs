@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -18,6 +18,8 @@ use std::time::Duration;
 pub enum Tab {
     Note(PathBuf),
     Asset(PathBuf),
+    /// A file of the folder that is not a note.
+    File(PathBuf),
     /// The word changes of one file since a commit.
     Diff { path: PathBuf, rev: String, text: String },
 }
@@ -138,6 +140,20 @@ pub struct Ned {
     /// Notes whose map is switched from its usual side: text or picture.
     pub map_flipped: HashSet<PathBuf>,
     pub text_size: f32,
+    pub ui_scale: f32,
+    /// Where each tab bar is scrolled to.
+    pub tab_scroll: [ScrollHandle; 2],
+    /// The left panel shows the folder, not the world.
+    pub show_files: bool,
+    pub open_dirs: HashSet<PathBuf>,
+    pub listing: crate::ui::files::Listing,
+    pub views: std::collections::HashMap<(usize, PathBuf), crate::ui::files::FileView>,
+    /// Counts changes on disk, so that open files are read again.
+    pub disk: u64,
+    /// The closed headings of each file.
+    pub folds: std::collections::HashMap<PathBuf, HashSet<String>>,
+    /// Notes and Markdown files shown as their source.
+    pub source: HashSet<PathBuf>,
     pub viewport: Size<Pixels>,
     pub note_input: Entity<InputState>,
     /// The note that a side note is being typed for.
@@ -242,7 +258,16 @@ impl Ned {
             map_drag: None,
             map_moved: false,
             map_flipped: HashSet::new(),
-            text_size: 15.,
+            text_size: crate::settings::load().1,
+            ui_scale: crate::theme::scale(),
+            tab_scroll: Default::default(),
+            show_files: false,
+            open_dirs: HashSet::new(),
+            listing: Default::default(),
+            views: Default::default(),
+            disk: 0,
+            folds: Default::default(),
+            source: HashSet::new(),
             viewport: window.viewport_size(),
             note_input,
             noting: None,
@@ -282,7 +307,28 @@ impl Ned {
             Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path),
             // A file stands for its note, so the panels follow it.
             Tab::Asset(path) => self.world.assets.iter().find(|a| a.path == *path)?.note,
+            Tab::File(_) => None,
         }
+    }
+
+    /// The file of the focused tab.
+    pub fn current_file(&self) -> Option<PathBuf> {
+        match self.pane().tab()? {
+            Tab::Note(path) | Tab::Diff { path, .. } => self.world.find_path(path).filter(|&id| !self.world.note(id).generated).map(|_| path.clone()),
+            Tab::Asset(path) | Tab::File(path) => Some(path.clone()),
+        }
+    }
+
+    /// Opens any file of the folder in the view that suits it.
+    pub fn open_path(&mut self, path: PathBuf, popup: bool, cx: &mut Context<Self>) {
+        let tab = if self.world.find_path(&path).is_some() {
+            Tab::Note(path)
+        } else if self.world.assets.iter().any(|a| a.path == path) {
+            Tab::Asset(path)
+        } else {
+            Tab::File(path)
+        };
+        if popup { self.open_popup_tab(tab, cx) } else { self.open_tab(tab, cx) }
     }
 
     pub fn open(&mut self, id: Id, cx: &mut Context<Self>) {
@@ -315,6 +361,7 @@ impl Ned {
                     let here = |tab: &Tab| match tab {
                         Tab::Note(path) | Tab::Diff { path, .. } => world.find_path(path).is_some(),
                         Tab::Asset(path) => world.assets.iter().any(|a| a.path == *path),
+                        Tab::File(path) => path.exists(),
                     };
                     let active = pane.tab().cloned();
                     pane.tabs.retain(|t| here(t));
@@ -360,6 +407,7 @@ impl Ned {
             }
         }
         pane.show(tab);
+        self.tab_scroll[self.focused].scroll_to_item(pane.active);
         self.refresh_git(cx);
         cx.notify();
     }
@@ -489,12 +537,27 @@ impl Ned {
 
     fn watch(&mut self, cx: &mut Context<Self>) {
         let (tx, rx) = std::sync::mpsc::channel();
+        let root = self.world.root.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-            if let Ok(event) = event {
-                let note = |p: &PathBuf| p.extension().is_some_and(|e| e == "md") || ned_core::Media::of(p).is_some();
-                if !event.kind.is_access() && event.paths.iter().any(note) {
-                    let _ = tx.send(());
+            let Ok(event) = event else { return };
+            if event.kind.is_access() {
+                return;
+            }
+            // Git changes its own files all the time. A new commit is the part
+            // that matters, and build output is never shown.
+            let shown = |p: &&PathBuf| {
+                let inside = p.strip_prefix(&root).unwrap_or(p);
+                let mut parts = inside.components().map(|c| c.as_os_str().to_string_lossy());
+                match parts.next().as_deref() {
+                    Some(".git") => matches!(parts.next().as_deref(), Some("refs" | "HEAD")),
+                    _ => !inside.components().any(|c| crate::ui::files::hidden(&c.as_os_str().to_string_lossy())),
                 }
+            };
+            let changed: Vec<&PathBuf> = event.paths.iter().filter(shown).collect();
+            if !changed.is_empty() {
+                // The world is only read again for a note or an asset.
+                let world = changed.iter().any(|p| p.extension().is_some_and(|e| e == "md") || ned_core::Media::of(p).is_some());
+                let _ = tx.send(world);
             }
         });
         let Ok(mut watcher) = watcher else { return };
@@ -505,11 +568,21 @@ impl Ned {
         self._reload = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(200)).await;
-                if rx.try_recv().is_err() {
+                let Ok(mut notes) = rx.try_recv() else { continue };
+                while let Ok(more) = rx.try_recv() {
+                    notes |= more;
+                }
+                let seen = this.update(cx, |this, cx| {
+                    this.disk += 1;
+                    this.listing.borrow_mut().clear();
+                    this.refresh_git(cx);
+                    cx.notify();
+                    (this.world.root.clone(), this.world.view.clone())
+                });
+                let Ok((root, view)) = seen else { return };
+                if !notes {
                     continue;
                 }
-                while rx.try_recv().is_ok() {}
-                let Ok((root, view)) = this.read_with(cx, |this, _| (this.world.root.clone(), this.world.view.clone())) else { return };
                 let world = cx
                     .background_spawn(async move {
                         World::open_view(&root, &view).map(|world| (crate::ui::graph::layout(&world), world))
@@ -536,7 +609,7 @@ impl Ned {
 
     pub fn refresh_git(&mut self, cx: &mut Context<Self>) {
         let root = self.world.root.clone();
-        let file = self.current().map(|id| self.world.note(id).path.clone());
+        let file = self.current_file();
         self.git_task = Some(cx.spawn(async move |this, cx| {
             let data = cx
                 .background_spawn(async move {
@@ -576,17 +649,10 @@ impl Ned {
         if self.terminal.is_some() || std::env::var_os("NED_NO_TERMINAL").is_some() {
             return;
         }
-        // The shell in the panel can call `ned`, and the commands know the world.
-        let bin = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)).unwrap_or_default();
+        // A plain login shell. Nothing tells the programs in it about ned.
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-        let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', r"'\''"));
         // The picture mode types its example command before the shell starts.
-        let first = if cfg!(feature = "shot") { "eval \\\"$NED_RUN\\\"; " } else { "" };
-        let command = format!(
-            "/bin/sh -c \"export NED_WORLD={} PATH={}:\\\"$PATH\\\"; {first}exec {shell} -l\"",
-            quote(&self.world.root),
-            quote(&bin),
-        );
+        let command = if cfg!(feature = "shot") { format!("/bin/sh -c \"eval \\\"$NED_RUN\\\"; exec {shell} -l\"") } else { format!("{shell} -l") };
         let mut options = TerminalOptions::new(command, self.world.root.clone());
         options.focus_on_spawn = false;
         options.quiet_login = true;
@@ -690,7 +756,22 @@ impl Ned {
             }
             return;
         }
-        self.text_size = if factor == 0. { 15. } else if factor > 1. { (self.text_size + 1.).min(26.) } else { (self.text_size - 1.).max(11.) };
+        use crate::settings::{TEXT, TEXT_LEAST, TEXT_MOST};
+        self.text_size = if factor == 0. { TEXT } else if factor > 1. { (self.text_size + 1.).min(TEXT_MOST) } else { (self.text_size - 1.).max(TEXT_LEAST) };
+        crate::settings::save(self.ui_scale, self.text_size);
+        cx.notify();
+    }
+
+    /// Zooms everything but the text of notes and files. 0 is the normal size.
+    pub fn zoom_ui(&mut self, step: f32, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::settings::{UI_LEAST, UI_MOST};
+        let next = if step == 0. { 1. } else { ((self.ui_scale + step) * 10.).round() / 10. };
+        self.ui_scale = next.clamp(UI_LEAST, UI_MOST);
+        crate::theme::set_scale(self.ui_scale);
+        crate::theme::apply(cx);
+        self.theme_terminal(cx);
+        crate::settings::save(self.ui_scale, self.text_size);
+        window.refresh();
         cx.notify();
     }
 
@@ -714,6 +795,11 @@ impl Ned {
                     this.pages.borrow_mut().clear();
                     this.map_images.borrow_mut().clear();
                     this.popups.clear();
+                    this.views.clear();
+                    this.folds.clear();
+                    this.source.clear();
+                    this.open_dirs.clear();
+                    this.listing.borrow_mut().clear();
                     this.panes = vec![Pane::default()];
                     this.focused = 0;
                     this.watch(cx);
@@ -757,6 +843,9 @@ impl Ned {
         .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(1.3, cx)))
         .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(1. / 1.3, cx)))
         .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(0., cx)))
+        .on_action(cx.listener(|this, _: &UiZoomIn, window, cx| this.zoom_ui(0.1, window, cx)))
+        .on_action(cx.listener(|this, _: &UiZoomOut, window, cx| this.zoom_ui(-0.1, window, cx)))
+        .on_action(cx.listener(|this, _: &UiZoomReset, window, cx| this.zoom_ui(0., window, cx)))
         .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(true, cx)))
         .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(false, cx)))
         .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {

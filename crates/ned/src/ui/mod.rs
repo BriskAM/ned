@@ -3,6 +3,7 @@
 mod assets;
 mod bottom;
 pub mod center;
+pub mod files;
 pub mod graph;
 mod left;
 pub mod map;
@@ -48,7 +49,7 @@ pub fn row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_1p5()
-        .h(px(24.))
+        .h(rems(24./14.))
         .px_2()
         .rounded_sm()
         .overflow_hidden()
@@ -64,7 +65,7 @@ pub fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
 
 /// One small dot for each tag of a note.
 pub fn tag_dots(world: &ned_core::World, id: ned_core::Id, p: Palette) -> Div {
-    div().flex().flex_none().items_center().gap_0p5().children(world.note(id).tags.iter().map(|t| div().size(px(6.)).rounded_full().bg(p.named(world.tag_colour(t)))))
+    div().flex().flex_none().items_center().gap_0p5().children(world.note(id).tags.iter().map(|t| div().size(rems(6./14.)).rounded_full().bg(p.named(world.tag_colour(t)))))
 }
 
 /// A small square button with one icon.
@@ -75,7 +76,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palett
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(22.))
+        .size(rems(22./14.))
         .rounded_sm()
         .cursor_pointer()
         .when(on, |d| d.bg(p.active))
@@ -85,12 +86,12 @@ pub fn icon_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palett
 
 /// A floating list of choices. The caller places it.
 pub fn menu(p: Palette) -> Div {
-    div().absolute().w(px(200.)).flex().flex_col().p_1().bg(p.panel).border_1().border_color(p.border).rounded_md().shadow_lg().text_xs().occlude()
+    div().absolute().w(rems(200./14.)).flex().flex_col().p_1().bg(p.panel).border_1().border_color(p.border).rounded_md().shadow_lg().text_xs().occlude()
 }
 
 /// One choice in a menu, with a tick when it is on.
 pub fn menu_row(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
-    row(id, p).h(px(22.)).child(div().flex().flex_none().w(px(12.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
+    row(id, p).h(rems(22./14.)).child(div().flex().flex_none().w(rems(12./14.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
 }
 
 /// A toggle in a bar.
@@ -101,7 +102,7 @@ pub fn chip(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_1()
-        .h(px(20.))
+        .h(rems(20./14.))
         .px_2()
         .rounded_sm()
         .cursor_pointer()
@@ -181,7 +182,7 @@ impl Ned {
                 .map(|c| (c.clone().unwrap_or_else(|| "All chapters".into()), View { alternate: view.alternate.clone(), as_of: c }))
                 .collect(),
         };
-        let mut list = menu(p).top(px(34.)).left(px(if which == ViewMenu::Timeline { 190. } else { 270. })).w(px(240.));
+        let mut list = menu(p).top(rems(34./14.)).left(px((if which == ViewMenu::Timeline { 190. } else { 270. }) * crate::theme::scale())).w(rems(240./14.));
         for (i, (label, next)) in choices.into_iter().enumerate() {
             list = list.child(menu_row(("choice", i), next == view, p).child(label).on_click(cx.listener(move |this, _, _, cx| this.set_view(next.clone(), cx))));
         }
@@ -206,11 +207,12 @@ impl Ned {
             (Some(Kind::Plan), IconName::Waypoints),
             (Some(Kind::Event), IconName::Calendar),
         ];
-        let mut bar = div().flex().flex_none().items_center().gap_0p5().h(px(28.)).px_1p5().bg(p.bar).border_t_1().border_color(p.border).text_xs();
+        let mut bar = div().flex().flex_none().items_center().gap_0p5().h(rems(28./14.)).px_1p5().bg(p.bar).border_t_1().border_color(p.border).text_xs();
         for (i, (kind, name)) in filters.into_iter().enumerate() {
-            let on = self.show_left && self.filter == kind;
+            let on = self.show_left && !self.show_files && self.filter == kind;
             bar = bar.child(chip(("filter", i), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, _, cx| {
-                this.show_left = !(this.show_left && this.filter == kind);
+                this.show_left = !(this.show_left && this.filter == kind && !this.show_files);
+                this.show_files = false;
                 this.filter = kind;
                 cx.notify();
             })));
@@ -227,6 +229,20 @@ impl Ned {
                     cx.notify();
                 })),
         );
+        for (i, (label, value, on)) in [("UI", self.ui_scale, self.ui_scale != 1.), ("Text", self.text_size / crate::settings::TEXT, self.text_size != crate::settings::TEXT)].into_iter().enumerate() {
+            // Only a changed zoom is shown. A click sets it back.
+            if on {
+                bar = bar.child(chip(("zoom", i), false, p).child(format!("{label} {:.0}%", value * 100.)).on_click(cx.listener(move |this, _, window, cx| {
+                    if i == 0 {
+                        this.zoom_ui(0., window, cx);
+                    } else {
+                        this.text_size = crate::settings::TEXT;
+                        crate::settings::save(this.ui_scale, this.text_size);
+                        cx.notify();
+                    }
+                })));
+            }
+        }
         for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
             let on = self.show_bottom && self.bottom == tab;
             bar = bar.child(chip(("bottom", tab as usize), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, window, cx| {
@@ -258,7 +274,7 @@ impl Ned {
             let line: Option<String> = line.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
             list = list.child(
                 row(("result", i), p)
-                    .h(px(28.))
+                    .h(rems(28./14.))
                     .when(i == self.selected, |d| d.bg(p.active))
                     .child(icon(kind_icon(note.kind), p.kind(note.kind)))
                     .child(note.title.clone())
@@ -279,13 +295,13 @@ impl Ned {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(72.))
+            .pt(rems(72./14.))
             .occlude()
             .on_click(cx.listener(|this, _, window, cx| this.close_search(window, cx)))
             .child(
                 div()
                     .id("search")
-                    .w(px(560.))
+                    .w(rems(560./14.))
                     .bg(p.panel)
                     .border_1()
                     .border_color(p.border)
@@ -317,17 +333,19 @@ impl Render for Ned {
         }
         let p = self.palette(cx);
         self.viewport = window.viewport_size();
+        self.load_views(window, cx);
 
+        let zoom = self.ui_scale;
         let mut columns = h_resizable("columns");
-        columns = columns.child(resizable_panel().size(px(250.)).size_range(px(180.)..px(440.)).visible(self.show_left).child(self.left(p, cx)));
+        columns = columns.child(resizable_panel().size(px(250. * zoom)).size_range(px(180. * zoom)..px(440. * zoom)).visible(self.show_left).child(self.left(p, cx)));
         columns = columns.child(
             resizable_panel().child(
                 v_resizable("middle")
                     .child(resizable_panel().child(self.center(p, cx)))
-                    .child(resizable_panel().size(px(240.)).size_range(px(120.)..px(600.)).visible(self.show_bottom).child(self.bottom_panel(p, cx))),
+                    .child(resizable_panel().size(px(240. * zoom)).size_range(px(120.)..px(600. * zoom)).visible(self.show_bottom).child(self.bottom_panel(p, cx))),
             ),
         );
-        columns = columns.child(resizable_panel().size(px(290.)).size_range(px(220.)..px(460.)).visible(self.show_right).child(self.right(p, cx)));
+        columns = columns.child(resizable_panel().size(px(290. * zoom)).size_range(px(220. * zoom)..px(460. * zoom)).visible(self.show_right).child(self.right(p, cx)));
 
         let root = div()
             .track_focus(&self.focus)
@@ -349,6 +367,8 @@ impl Render for Ned {
                     this.open_popup(action.id, cx);
                 }
             }))
+            .on_action(cx.listener(|this, action: &crate::OpenPath, _, cx| this.open_path(action.path.clone(), !action.tab, cx)))
+            .on_action(cx.listener(|this, action: &crate::ToggleFold, _, cx| this.toggle_fold(&action.path, &action.key, cx)))
             .child(self.title_bar(p, cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(p, cx))

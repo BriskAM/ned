@@ -72,7 +72,7 @@ fn command(args: &[String]) -> Result<i32, String> {
         }
         _ => {}
     }
-    let root = root.or_else(|| std::env::var_os("NED_WORLD").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+    let root = root.unwrap_or_else(|| PathBuf::from("."));
     if matches!(command, "tag" | "rename" | "new") && !view.is_full_canon() {
         return Err(format!("{command} changes canon files. Run it without --alt and --as-of."));
     }

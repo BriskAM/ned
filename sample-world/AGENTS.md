@@ -1,7 +1,6 @@
 # How this world is kept
 
-Plain Markdown files. Read and search them with your own tools. After a change, run
-`sh scripts/check.sh`.
+Plain Markdown files. Read and search them with your own tools.
 
 ## Where things are
 
@@ -14,7 +13,6 @@ Plain Markdown files. Read and search them with your own tools. After a change, 
 | `continuity` or `world/reference` | What the reader has learned |
 | `alts/<name>` | An alternate: only what differs from canon |
 | `notes`, `non-canon` | Side notes. `Name — Notes.md` or `Name — Non-Canon.md` belong to `Name` and are **not canon** |
-| `scripts` | Jobs that must be computed. See `scripts/README.md` |
 
 Do not add indexes or copies of facts. One fact has one home; link to it.
 
@@ -27,7 +25,7 @@ out of git.
 
 ## A note
 
-- Facts go at the top as `- Key: value`, or as rows `| **Key** | value |` in a two-column table.
+- Facts go at the top in a YAML header between two `---` lines, as `- Key: value`, or as rows `| **Key** | value |` in a two-column table.
   Read the top of a note first. It is often enough.
 - Then `##` sections. To read one section: `awk '/^## /{p=($0=="## Voice")} p' "file.md"`.
 - Link with `[[Name]]`, `[[Name|words shown]]` or `[[Name#Section]]`.
@@ -66,7 +64,4 @@ planned, drafted, revised, done. Move it when the work moves.
 In `alts/<name>/`, `Name — <name>.md` overrides `Name.md`: its facts replace facts with the same
 key, and its sections replace sections with the same heading. A new title is a new note.
 
-Do not work from raw files for an alternate or for "what the reader knows". Run
-`sh scripts/view.sh`, and read only the folder it prints.
-
-`ned.md` holds the rules for this world.
+For "what the reader knows", use only the chapters read so far and the reveal rows up to them.

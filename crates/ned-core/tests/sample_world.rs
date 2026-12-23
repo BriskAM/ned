@@ -311,3 +311,29 @@ fn files_belong_to_the_note_that_their_folder_names() {
     // A map belongs to the note that shows it.
     assert_eq!(owner("quern-hills.svg"), (ned_core::Media::Image, Some("Map of the Quern Hills")));
 }
+
+#[test]
+fn a_yaml_header_gives_facts_links_and_tags() {
+    let dir = std::env::temp_dir().join(format!("ned-yaml-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let note = "---\naliases:\n  - Old Ada\ntags: [Red, suspect]\nhome: \"[[Pell]]\"\nfriend: [[Pell]]\nage: 30\n---\n\n# Ada\n\nText.\n";
+    std::fs::write(dir.join("Ada.md"), note).unwrap();
+    std::fs::write(dir.join("Pell.md"), "# Pell\n\n[[Old Ada]]\n").unwrap();
+    let w = World::open(&dir).unwrap();
+    let ada = w.note(w.find("Old Ada").unwrap());
+    assert_eq!(ada.title, "Ada");
+    assert_eq!(ada.tags, ["red", "suspect"]);
+    assert_eq!(ada.parsed.headings.len(), 1);
+    assert!(ada.parsed.fields.iter().any(|f| f.key == "friend" && f.value == "[[Pell]]" && f.line == 6));
+    assert_eq!(w.links_from(ada.id).len(), 1);
+    let shown = w.linked_markdown(ada.id);
+    assert!(shown.trim_start().starts_with("# Ada\n\n| Property | Value |"), "{shown}");
+    assert!(shown.contains("| home | [Pell](ned:1) |") && !shown.contains("---\n\n#"), "{shown}");
+
+    w.set_tags(ada.id, &["blue".to_string()]).unwrap();
+    let text = std::fs::read_to_string(dir.join("Ada.md")).unwrap();
+    assert_eq!(text, note.replace("tags: [Red, suspect]", "tags: [blue]"));
+    assert_eq!(ned_core::with_tags("---\nage: 1\n---\nText.\n", &["a".to_string()]), "---\nage: 1\ntags: [a]\n---\nText.\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}

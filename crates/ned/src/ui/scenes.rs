@@ -66,7 +66,7 @@ impl Ned {
                 continue;
             }
             let title = if stage.is_empty() { "no stage".to_string() } else { stage };
-            let mut column = div().id(("stage", i)).flex().flex_none().flex_col().w(px(190.)).overflow_y_scroll().child(
+            let mut column = div().id(("stage", i)).flex().flex_none().flex_col().w(rems(190./14.)).overflow_y_scroll().child(
                 div().flex_none().px_2().pb_1().text_xs().text_color(p.muted).border_b_1().border_color(p.border).child(format!("{title}  {}", here.len())),
             );
             for (j, scene) in here.into_iter().enumerate() {
@@ -120,8 +120,8 @@ impl Ned {
         ids.sort_by_key(|&id| (rank(id), self.world.note(id).title.clone()));
         ids.dedup();
 
-        let name_cell = || div().flex_none().w(px(170.)).overflow_hidden().whitespace_nowrap();
-        let cell = || div().flex_none().w(px(96.)).flex().justify_center();
+        let name_cell = || div().flex_none().w(rems(170./14.)).overflow_hidden().whitespace_nowrap();
+        let cell = || div().flex_none().w(rems(96./14.)).flex().justify_center();
         let mut head = div().flex().flex_none().gap_1p5().px_2().text_xs().text_color(p.muted).child(name_cell());
         for scene in &scenes {
             head = head.child(cell().overflow_hidden().whitespace_nowrap().child(scene.name.clone()));

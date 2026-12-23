@@ -55,12 +55,12 @@ pub fn restore_alternate(root: &Path, folder: &str, name: &str) -> Result<()> {
 }
 
 pub fn archived_alternates(root: &Path) -> Vec<String> {
-    let tags = run(root, &["tag", "--list", "ned-alt/*"]).unwrap_or_default();
-    tags.lines().filter_map(|t| t.strip_prefix("ned-alt/")).map(str::to_string).collect()
+    let tags = run(root, &["tag", "--list", "alt/*"]).unwrap_or_default();
+    tags.lines().filter_map(|t| t.strip_prefix("alt/")).map(str::to_string).collect()
 }
 
 fn archive_tag(name: &str) -> String {
-    format!("ned-alt/{}", crate::map::slug(name))
+    format!("alt/{}", crate::map::slug(name))
 }
 
 pub fn status(dir: &Path) -> Result<Status> {

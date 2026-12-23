@@ -194,6 +194,42 @@ const STEPS: &[(&str, Step)] = &[
             ned.maps.insert(path, crate::ui::map::MapView { zoom: 2.6, pan: (80., 0.) });
         }
     }),
+    ("17-files-code", |ned, _, cx| {
+        ned.popups.clear();
+        ned.set_view(ned_core::View::default(), cx);
+        ned.view_menu = None;
+        ned.show_files = true;
+        let root = ned.world.root.clone();
+        ned.open_dirs.insert(root.join("extras"));
+        ned.open_path(root.join("extras/tide_table.py"), false, cx);
+    }),
+    ("18-yaml-fold", |ned, _, cx| {
+        ned.show_files = false;
+        open(ned, "The Toll Ledger", cx);
+        let root = ned.world.root.clone();
+        ned.open_path(root.join("AGENTS.md"), true, cx);
+        if let Some(Tab::File(path)) = ned.popups.last().map(|p| p.tab.clone()).as_ref() {
+            ned.toggle_fold(path, "Assets~0", cx);
+            ned.toggle_fold(path, "Where things are~0", cx);
+        }
+    }),
+    ("19-ui-zoom", |ned, window, cx| {
+        ned.popups.clear();
+        ned.zoom_ui(0.3, window, cx);
+        ned.text_size = 19.;
+        open(ned, "Ilsabet Dray", cx);
+        if let Some(path) = ned.current_file() {
+            ned.toggle_fold(&path, "Backstory~0", cx);
+        }
+    }),
+    ("20-source", |ned, window, cx| {
+        ned.zoom_ui(0., window, cx);
+        ned.text_size = 15.;
+        open(ned, "The Toll Ledger", cx);
+        if let Some(path) = ned.current_file() {
+            ned.source.insert(path);
+        }
+    }),
     ("12-as-of", |ned, _, cx| {
         ned.set_view(ned_core::View { alternate: None, as_of: Some("01 The Empty Loft".into()) }, cx);
         open(ned, "Tobin Dray", cx);

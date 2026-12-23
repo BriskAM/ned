@@ -1,6 +1,7 @@
 //! Which files make up a world, and which version of it is shown.
 //!
-//! - `ned.md` in the root holds the rules.
+//! - `.ned/rules.md` holds the rules. It is hidden, so that the world reads
+//!   as plain files to every other program.
 //! - An alternate timeline is a folder of overrides, `alts/<name>/`. A note
 //!   there changes the facts and sections it has, and keeps the rest.
 //! - "As of a chapter" shows only what the reader has seen by then.
@@ -43,10 +44,10 @@ impl Default for Rules {
 }
 
 impl Rules {
-    /// Reads the `Rule | Value` table of `ned.md`.
+    /// Reads the `Rule | Value` table of `.ned/rules.md`.
     pub fn of(root: &Path) -> Rules {
         let mut rules = Rules::default();
-        let Ok(text) = std::fs::read_to_string(root.join("ned.md")) else { return rules };
+        let Ok(text) = std::fs::read_to_string(root.join(".ned/rules.md")) else { return rules };
         let list = |v: &str| v.split(',').map(|s| s.trim().trim_matches('`').trim_end_matches('/').to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>();
         for table in md::parse(&text).tables {
             let Some([rule, value]) = table.columns(["Rule", "Value"]) else { continue };
@@ -107,7 +108,7 @@ fn collect(root: &Path, dir: &Path, rules: &Rules, out: &mut Vec<PathBuf>) -> Re
             if relative != Path::new(&rules.alternates) {
                 collect(root, &path, rules, out)?;
             }
-        } else if kind.is_file() && name.ends_with(".md") && !(dir == root && name == "ned.md") {
+        } else if kind.is_file() && name.ends_with(".md") {
             out.push(path);
         }
     }
@@ -208,6 +209,12 @@ fn fact_line(line: &str) -> Option<(String, String)> {
 
 /// A note with the facts and sections of an override.
 pub(crate) fn merge(base: &str, over: &str) -> String {
+    let header = |t: &str| crate::front::split(t).map_or("", |h| h.0).to_string();
+    let joined = crate::front::merge(&header(base), &header(over));
+    if !joined.is_empty() {
+        let out = merge(crate::front::body(base), crate::front::body(over));
+        return format!("---\n{joined}---\n{out}");
+    }
     let (mut top, mut parts) = sections(base);
     let (over_top, over_parts) = sections(over);
     let mut lines: Vec<String> = top.lines().map(str::to_string).collect();
@@ -388,7 +395,9 @@ impl World {
                 let parts = sections(&note.text).1;
                 let rows = shown.get(&note.id).map(Vec::as_slice).unwrap_or_default();
                 // A row can show a fact line, or a whole section.
-                for (key, mut line) in note.text.lines().filter_map(fact_line) {
+                let header = crate::front::split(&note.text).map(|h| crate::front::fields(h.0)).unwrap_or_default();
+                let header = header.into_iter().map(|f| (f.key.to_lowercase(), format!("- {}: {}", f.key, f.value)));
+                for (key, mut line) in header.chain(crate::front::body(&note.text).lines().filter_map(fact_line)) {
                     if rows.iter().any(|r| r.section.to_lowercase() == key) {
                         // A shown fact has the value it has by this chapter.
                         if let Some(change) = self.changes_of(note.id).into_iter().rfind(|c| read.contains(&c.0) && c.1.fact.to_lowercase() == key) {

@@ -1,4 +1,4 @@
-# Rules for ned
+# Rules
 
 | Rule | Value |
 |---|---|

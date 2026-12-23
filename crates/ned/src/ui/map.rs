@@ -263,7 +263,7 @@ impl Ned {
                 .px_1()
                 .rounded_sm()
                 .whitespace_nowrap()
-                .text_size(px(11.))
+                .text_size(rems(11./14.))
                 .bg(p.panel)
                 .border_1()
                 .border_color(if chosen { p.accent } else { p.border })
@@ -283,7 +283,7 @@ impl Ned {
                     .top(relative(y))
                     .ml(px(-80.))
                     .mt(px(-7.))
-                    .w(px(160.))
+                    .w(rems(160./14.))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -307,7 +307,7 @@ impl Ned {
         }
 
         let name = |id: Id| world.note(id).title.clone();
-        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(px(28.)).px_3().text_xs();
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(28./14.)).px_3().text_xs();
         bar = match (from, target) {
             (Some(from), Some(to)) => {
                 let summary = trip.as_ref().map_or("no route".to_string(), |t| format!("{}, {} day(s)", hours(t.hours), t.days));

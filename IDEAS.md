@@ -11,7 +11,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Group the tree by tag, by last name, and other fields | done |
 | A place shows the characters who live there | done |
 | Keep building the Markdown vault structure behind the app | building |
-| A `scripts/` folder in the vault for small scripts | done |
+| A `scripts/` folder in the vault for small scripts | removed: agents must not know about ned |
 | Save ideas in one file | done (this file) |
 | Tags on everything: events, scenes, sections of a note, map pins | open |
 | Search by tag (`#suspect` in Cmd K, `ned list --tag`) | done for notes |
@@ -19,9 +19,9 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | A small filter icon in place of rows of chips | done |
 | Clean, minimal UI like Zed. Quiet timeline. This is a standing rule. | done for now; keep |
 | Two views of the codex: everything, and only what the prose has shown so far | done: worked out, not copied |
-| A character enters the current view only after appearing in the prose | done, rule in `ned.md` |
+| A character enters the current view only after appearing in the prose | done, rule in `.ned/rules.md` |
 | Each alternate timeline has its own codex | done: overrides only |
-| Update rules that can be set | done: `ned.md` |
+| Update rules that can be set | done: `.ned/rules.md` |
 | Jobs that check conflicts | done: `ned check --all` |
 | Storage efficiency; old alternates archived and restored | done: git tags, no archive files |
 | Another version control if better | decided: keep git |
@@ -68,3 +68,10 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Real map view: click a pin, see travel from it | open |
 | Save a view (grouping, tag filter, open tabs) with a name | open |
 | "Who knows what at chapter N" view from the Knows lists | open |
+| ned is only a viewer: an agent does not know it is used | done |
+| Show any file that an agent makes, with syntax highlighting | done |
+| Zoom levels for the UI and for Markdown | done |
+| Fold a heading | done |
+| YAML headers | done |
+| Search the names of all files with ⌘K | open |
+| Zoom the terminal with the UI | open |

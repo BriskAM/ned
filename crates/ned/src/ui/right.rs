@@ -44,7 +44,7 @@ pub fn diff_text(text: &str, p: Palette) -> Div {
         }
         shown.push_str(rest);
         if shown.is_empty() {
-            block = block.child(div().h(px(10.)));
+            block = block.child(div().h(rems(10./14.)));
         } else {
             block = block.child(div().child(StyledText::new(shown).with_highlights(marks)));
         }
@@ -54,7 +54,7 @@ pub fn diff_text(text: &str, p: Palette) -> Div {
 
 impl Ned {
     pub(super) fn right(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut head = div().flex().flex_none().items_center().gap_0p5().h(px(32.)).px_1p5().border_b_1().border_color(p.border).text_xs();
+        let mut head = div().flex().flex_none().items_center().gap_0p5().h(rems(32./14.)).px_1p5().border_b_1().border_color(p.border).text_xs();
         for (mode, label, name) in [(RightMode::Links, "Links", IconName::Network), (RightMode::Git, "Git", IconName::GitBranch)] {
             head = head.child(chip(label, self.right_mode == mode, p).child(icon(name, p.muted)).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.right_mode = mode;
@@ -165,8 +165,8 @@ impl Ned {
     }
 
     fn git_file(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let Some(path) = self.current().map(|id| self.world.note(id).path.clone()) else {
-            return body.child(caption("Open a note to see its history", p));
+        let Some(path) = self.current_file() else {
+            return body.child(caption("Open a file to see its history", p));
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut body = self.git_error(body, p).child(caption(name, p)).child(div().flex_none().px_2().child(diff_text(&self.git.file_diff, p)));
@@ -192,12 +192,12 @@ impl Ned {
         }
         for (i, (code, path)) in status.changes.iter().enumerate() {
             // Paths from git start at the top of the repository.
-            let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone());
+            let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone()).or_else(|| Some(self.world.root.join(path)).filter(|p| p.is_file()));
             let color = if code.contains('?') || code.contains('A') { p.green } else if code.contains('D') { p.red } else { p.yellow };
             let name = path.rsplit('/').next().unwrap_or(path).to_string();
             body = body.child(
                 row(("change", i), p)
-                    .child(div().w(px(18.)).text_color(color).child(code.replace("??", "U")))
+                    .child(div().w(rems(18./14.)).text_color(color).child(code.replace("??", "U")))
                     .child(name)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &found {
@@ -213,7 +213,7 @@ impl Ned {
                     .mx_1()
                     .mt_1()
                     .justify_center()
-                    .h(px(26.))
+                    .h(rems(26./14.))
                     .child(icon(IconName::Check, p.green))
                     .child("Commit this world")
                     .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),

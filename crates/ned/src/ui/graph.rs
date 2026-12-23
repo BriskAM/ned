@@ -48,13 +48,13 @@ fn draw(world: &World, nodes: Vec<Node>, edges: Vec<(usize, usize)>, centre: Opt
                 .top(relative(node.at.1))
                 .ml(px(-48.))
                 .mt(px(-size / 2.))
-                .w(px(96.))
+                .w(rems(96./14.))
                 .flex()
                 .flex_col()
                 .items_center()
                 .cursor_pointer()
                 .child(div().size(px(size)).rounded_full().bg(p.kind(note.kind)))
-                .when(labels || big, |d| d.child(div().text_size(px(10.)).whitespace_nowrap().text_color(if big { p.text } else { p.muted }).child(note.title.clone())))
+                .when(labels || big, |d| d.child(div().text_size(rems(10./14.)).whitespace_nowrap().text_color(if big { p.text } else { p.muted }).child(note.title.clone())))
                 .on_click(move |event, window, cx| window.dispatch_action(Box::new(OpenNote { id, tab: event.modifiers().platform }), cx)),
         );
     }

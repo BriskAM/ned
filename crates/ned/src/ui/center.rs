@@ -1,7 +1,6 @@
 //! The panes with their tabs, path line and reading view.
 
 use super::{chip, icon, icon_button, kind_icon, menu, menu_row};
-use crate::OpenNote;
 use crate::app::{Ned, Tab};
 use gpui_kit::component::input::Input;
 use crate::theme::Palette;
@@ -19,6 +18,7 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct Page {
     text: SharedString,
+    keys: Arc<Vec<String>>,
     cards: Arc<HashMap<String, Peek>>,
     dark: bool,
 }
@@ -36,7 +36,7 @@ impl Render for Peek {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let mut card = div()
-            .w(px(320.))
+            .w(rems(320./14.))
             .p_3()
             .flex()
             .flex_col()
@@ -59,7 +59,7 @@ impl Render for Peek {
 fn peek(world: &World, id: Id, reason: Option<&str>, palette: Palette) -> Peek {
     let note = world.note(id);
     let mut lines: Vec<SharedString> = note.parsed.fields.iter().take(4).map(|f| format!("{}: {}", f.key, ned_core::md::plain(&f.value)).into()).collect();
-    let summary = note.text.lines().find(|l| !l.is_empty() && !l.starts_with(['#', '-', '|', '!', '>']) && !l.starts_with("Also known"));
+    let summary = ned_core::front::body(&note.text).lines().find(|l| !l.is_empty() && !l.starts_with(['#', '-', '|', '!', '>']) && !l.starts_with("Also known"));
     if let Some(summary) = summary {
         let mut short: String = ned_core::md::plain(summary).chars().take(180).collect();
         if short.len() < summary.len() {
@@ -94,14 +94,14 @@ impl Ned {
         let pane = &self.panes[index];
         let focused = self.focused == index;
 
-        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(px(32.)).overflow_x_scroll().bg(p.panel).border_b_1().border_color(p.border);
+        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(32./14.)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).border_b_1().border_color(p.border);
         for (i, tab) in pane.tabs.iter().enumerate() {
             let (path, changed) = match tab {
-                Tab::Note(path) | Tab::Asset(path) => (path, false),
+                Tab::Note(path) | Tab::Asset(path) | Tab::File(path) => (path, false),
                 Tab::Diff { path, .. } => (path, true),
             };
             let note = self.world.find_path(path).map(|id| self.world.note(id));
-            let file = matches!(tab, Tab::Asset(_)).then(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
+            let file = matches!(tab, Tab::Asset(_) | Tab::File(_)).then(|| path.file_name().unwrap_or_default().to_string_lossy().into_owned());
             let title = file.or_else(|| note.map(|n| n.title.clone())).unwrap_or_else(|| "(gone)".to_string());
             let kind = note.map_or(ned_core::Kind::Note, |n| n.kind);
             let on = i == pane.active;
@@ -119,7 +119,7 @@ impl Ned {
                     .text_color(if on { p.text } else { p.muted })
                     .when(on, |d| d.bg(p.editor))
                     .when(on && focused, |d| d.border_t_1().border_color(p.accent))
-                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else { kind_icon(kind) }, p.kind(kind)))
+                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else if matches!(tab, Tab::File(_)) { IconName::File } else { kind_icon(kind) }, p.kind(kind)))
                     .child(title)
                     .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -135,7 +135,7 @@ impl Ned {
         }
 
         let crumb = pane.tab().map(|tab| {
-            let (Tab::Note(path) | Tab::Asset(path) | Tab::Diff { path, .. }) = tab;
+            let (Tab::Note(path) | Tab::Asset(path) | Tab::File(path) | Tab::Diff { path, .. }) = tab;
             let relative: PathBuf = path.strip_prefix(&self.world.root).unwrap_or(path).into();
             let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("  ›  ");
             if self.world.find_path(path).is_some_and(|id| self.world.note(id).generated) {
@@ -162,6 +162,7 @@ impl Ned {
                 None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
             },
             Some(Tab::Asset(path)) => self.asset_view(index, path, p, cx),
+            Some(Tab::File(path)) => self.file_view(index, path, p, cx),
         };
 
         div()
@@ -176,13 +177,14 @@ impl Ned {
             .children(crumb.map(|c| {
                 let tags = match pane.tab() {
                     Some(Tab::Note(path)) => self.world.find_path(path).map(|id| self.tag_bar(index, id, p, cx)),
+                    Some(Tab::File(path)) if path.extension().is_some_and(|e| e == "md") => Some(div().flex().flex_none().gap_0p5().child(self.source_button(index, path, p, cx))),
                     _ => None,
                 };
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(28.))
+                    .h(rems(28./14.))
                     .pl_3()
                     .pr_1p5()
                     .text_xs()
@@ -200,6 +202,9 @@ impl Ned {
 
     /// A note as its map or as its text.
     pub(super) fn note_body(&self, slot: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(code) = self.code_view(slot, &self.world.note(id).path, p) {
+            return code;
+        }
         match self.world.map(id).filter(|_| self.shows_map(id)) {
             Some(map) => self.map_view(slot, id, map, p, cx).into_any_element(),
             None => self.reading_view(slot, id, p, cx).into_any_element(),
@@ -246,7 +251,8 @@ impl Ned {
                 }
             }
         }
-        let page = Page { text: text.into(), cards: Arc::new(cards), dark: p.dark };
+        let (text, keys) = self.folded(&note.path, &text);
+        let page = Page { text: text.into(), keys, cards: Arc::new(cards), dark: p.dark };
         self.pages.borrow_mut().insert(id, page.clone());
         page
     }
@@ -261,10 +267,20 @@ impl Ned {
             bar = bar.child(
                 chip(("note-tag", pane * 1000 + i), false, p)
                     .px_1p5()
-                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(div().size(rems(6./14.)).rounded_full().bg(colour))
                     .child(tag.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
+        }
+        if !note.generated {
+            let path = note.path.clone();
+            if !self.source.contains(&path) {
+                bar = bar.child(icon_button(("fold-all", pane), IconName::ChevronsDownUp, self.folds.get(&path).is_some_and(|f| !f.is_empty()), p).on_click(cx.listener(move |this, _, _, cx| {
+                    let text = this.world.find_path(&path).map(|id| this.world.linked_markdown(id)).unwrap_or_default();
+                    this.toggle_all_folds(&path, &text, cx);
+                })));
+            }
+            bar = bar.child(self.source_button(pane, &note.path, p, cx));
         }
         if self.world.map(id).is_some() {
             let shown = self.shows_map(id);
@@ -308,13 +324,13 @@ impl Ned {
         choices.extend(["red", "orange", "yellow", "green", "blue", "purple"].map(String::from));
         let mut seen = std::collections::HashSet::new();
         choices.retain(|t| seen.insert(t.clone()));
-        let mut list = menu(p).top(px(24.)).right(px(0.)).text_color(p.text);
+        let mut list = menu(p).top(rems(24./14.)).right(px(0.)).text_color(p.text);
         for (i, tag) in choices.into_iter().enumerate() {
             let on = note.tags.contains(&tag);
             let colour = p.named(self.world.tag_colour(&tag));
             list = list.child(
                 menu_row(("choose-tag", pane * 1000 + i), on, p)
-                    .child(div().size(px(6.)).rounded_full().bg(colour))
+                    .child(div().size(rems(6./14.)).rounded_full().bg(colour))
                     .child(tag.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_tag(id, &tag, cx))),
             );
@@ -324,6 +340,17 @@ impl Ned {
             this.tag_menu = None;
             cx.notify();
         }))))
+    }
+
+    /// Switches a Markdown file between its reading view and its source.
+    fn source_button(&self, pane: usize, path: &std::path::Path, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        let path = path.to_path_buf();
+        icon_button(("source", pane), IconName::Code, self.source.contains(&path), p).on_click(cx.listener(move |this, _, _, cx| {
+            if !this.source.remove(&path) {
+                this.source.insert(path.clone());
+            }
+            cx.notify();
+        }))
     }
 
     /// The people of a place, as one line of names.
@@ -372,8 +399,9 @@ impl Ned {
 
     fn reading_view(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let note = self.world.note(id);
-        let Page { text, cards, .. } = self.page(id, p);
+        let Page { text, cards, keys, .. } = self.page(id, p);
         let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
+        let (links, path) = (folder.clone(), note.path.clone());
 
         let view = TextView::markdown(("read", pane * 100_000 + id), text)
             .selectable(true)
@@ -385,20 +413,15 @@ impl Ned {
                     ImageSource::from(folder.join(uri.as_ref()))
                 }
             })
-            .on_link_click(|url, event, window, cx| match url.strip_prefix("ned:") {
-                Some(id) => {
-                    if let Ok(id) = id.parse() {
-                        window.dispatch_action(Box::new(OpenNote { id, tab: event.modifiers().platform }), cx);
-                    }
-                }
-                None => cx.open_url(url),
-            })
+            .on_link_click(move |url, event, window, cx| super::files::follow(url, event.modifiers().platform, &links, &path, &keys, window, cx))
             .link_tooltip(move |url, _, cx| {
-                let card = cards.get(url.as_ref()).cloned().unwrap_or_else(|| Peek {
-                    title: "Missing".into(),
-                    kind: "".into(),
-                    lines: vec!["No note has this name.".into()],
-                    palette: p,
+                let card = cards.get(url.as_ref()).cloned().unwrap_or_else(|| {
+                    let (title, line) = match url.as_ref() {
+                        u if u.starts_with("fold:") => ("Section", "Click to fold or open it."),
+                        "ned:missing" => ("Missing", "No note has this name."),
+                        u => ("Link", u),
+                    };
+                    Peek { title: title.into(), kind: "".into(), lines: vec![line.to_string().into()], palette: p }
                 });
                 cx.new(|_| card).into()
             });
@@ -406,7 +429,7 @@ impl Ned {
         let column = div()
             .h_full()
             .w_full()
-            .max_w(px(780.))
+            .max_w(px(self.text_size * 52.))
             .flex()
             .flex_col()
             .children(self.asset_strip(pane, id, p, cx))
