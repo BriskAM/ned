@@ -102,6 +102,8 @@ const STEPS: &[(&str, Step)] = &[
         ned.scope = Scope::File;
         ned.split(false, cx);
         open(ned, "Map of the Quern Hills", cx);
+        ned.travel_from = ned.world.find("Stonecap Mill").map(|id| ned.world.note(id).path.clone());
+        ned.travel_to = ned.world.find("Tarn Abbey").map(|id| ned.world.note(id).path.clone());
     }),
     ("7-git-file", |ned, _, cx| {
         ned.panes.truncate(1);

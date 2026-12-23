@@ -4,6 +4,7 @@ mod bottom;
 pub mod center;
 pub mod graph;
 mod left;
+mod map;
 mod right;
 
 use crate::app::{BottomTab, Ned};

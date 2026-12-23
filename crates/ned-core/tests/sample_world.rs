@@ -121,3 +121,14 @@ fn rename_repairs_links() {
     assert!(read("places/map.svg").contains("id=\"New Mill\""));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn map_pins() {
+    let w = world();
+    let map = w.map(w.find("Map of the Quern Hills").unwrap()).unwrap();
+    let at = |name: &str| map.pins.iter().find(|p| p.0 == w.find(name).unwrap()).map(|p| (p.1, p.2)).unwrap();
+    assert_eq!(map.pins.len(), 6);
+    assert_eq!(at("Stonecap Mill"), (0.25, 0.36));
+    assert!((at("The Tin Goose").0 - 0.615).abs() < 1e-6);
+    assert!(w.map(w.find("Pell").unwrap()).is_none());
+}

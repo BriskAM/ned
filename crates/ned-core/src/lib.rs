@@ -8,6 +8,7 @@ pub mod time;
 pub mod travel;
 mod checks;
 mod group;
+pub mod map;
 mod rename;
 
 pub use checks::Check;

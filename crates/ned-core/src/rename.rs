@@ -67,7 +67,10 @@ impl World {
         // A map draws a place with an id that is the note name.
         for svg in svg_files(&self.root) {
             let Ok(text) = std::fs::read_to_string(&svg) else { continue };
-            let new = text.replace(&format!("id=\"{}\"", old.title), &format!("id=\"{name}\""));
+            // The id is the name of the note, or the name in small letters with hyphens.
+            let new = text
+                .replace(&format!("id=\"{}\"", old.title), &format!("id=\"{name}\""))
+                .replace(&format!("id=\"{}\"", crate::map::slug(&old.title)), &format!("id=\"{}\"", crate::map::slug(name)));
             if new != text {
                 writes.push((svg, new));
             }

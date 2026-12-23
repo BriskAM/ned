@@ -153,7 +153,10 @@ impl Ned {
                 .child(super::right::diff_text(text, p))
                 .into_any_element(),
             Some(Tab::Note(path)) => match self.world.find_path(path) {
-                Some(id) => self.reading_view(index, id, p, cx).into_any_element(),
+                Some(id) => match self.world.map(id) {
+                    Some(map) => self.map_view(index, map, p, cx).into_any_element(),
+                    None => self.reading_view(index, id, p, cx).into_any_element(),
+                },
                 None => div().p_8().text_color(p.muted).child("This file is gone.").into_any_element(),
             },
         };

@@ -29,7 +29,7 @@ fn moment(id: impl Into<ElementId>, when: String, what: String, who: String, sce
         .child(div().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(p.muted).child(who))
 }
 
-fn hours(value: f64) -> String {
+pub(super) fn hours(value: f64) -> String {
     let minutes = (value * 60.0).round() as u64;
     match (minutes / 60, minutes % 60) {
         (0, m) => format!("{m} min"),
@@ -108,7 +108,7 @@ impl Ned {
     }
 
     /// The place that travel starts from: the chosen one, or the open note.
-    fn origin(&self) -> Option<Id> {
+    pub(super) fn origin(&self) -> Option<Id> {
         let chosen = self.travel_from.as_ref().and_then(|p| self.world.find_path(p));
         let open = self.current().filter(|id| self.world.note(*id).kind == Kind::Place);
         chosen.or(open).or_else(|| self.world.notes.iter().find(|n| n.kind == Kind::Place && !self.world.routes.is_empty()).map(|n| n.id))
