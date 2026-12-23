@@ -28,6 +28,41 @@ pub struct Status {
     pub branches: Vec<String>,
 }
 
+/// Puts an alternate away. Its files leave the folder and stay in git history,
+/// under a tag. Git stores them compressed, so no archive file is needed.
+pub fn archive_alternate(root: &Path, folder: &str, name: &str) -> Result<String> {
+    let path = format!("{folder}/{name}");
+    if !root.join(&path).is_dir() {
+        anyhow::bail!("there is no {path}");
+    }
+    if !run(root, &["status", "--porcelain", "--ignored", "--", &path])?.trim().is_empty() {
+        anyhow::bail!("{path} has files that git has not saved. Commit them first.");
+    }
+    let tag = archive_tag(name);
+    // `tag` fails if the name is taken, so an older archive is never lost.
+    run(root, &["tag", &tag])?;
+    std::fs::remove_dir_all(root.join(&path))?;
+    Ok(tag)
+}
+
+pub fn restore_alternate(root: &Path, folder: &str, name: &str) -> Result<()> {
+    let path = format!("{folder}/{name}");
+    if root.join(&path).exists() {
+        anyhow::bail!("{path} is there already");
+    }
+    run(root, &["restore", &format!("--source={}", archive_tag(name)), "--worktree", "--", &path])?;
+    Ok(())
+}
+
+pub fn archived_alternates(root: &Path) -> Vec<String> {
+    let tags = run(root, &["tag", "--list", "ned-alt/*"]).unwrap_or_default();
+    tags.lines().filter_map(|t| t.strip_prefix("ned-alt/")).map(str::to_string).collect()
+}
+
+fn archive_tag(name: &str) -> String {
+    format!("ned-alt/{}", crate::map::slug(name))
+}
+
 pub fn status(dir: &Path) -> Result<Status> {
     let branch = run(dir, &["branch", "--show-current"])?.trim().to_string();
     let changes = run(dir, &["status", "--porcelain", "--untracked-files=all", "--", "."])?

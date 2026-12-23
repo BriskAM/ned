@@ -145,3 +145,63 @@ fn a_link_to_a_section_of_the_same_note_is_fine() {
     assert!(w.linked_markdown(w.find("A").unwrap()).contains("[The end](ned:0)"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn view(alternate: Option<&str>, as_of: Option<&str>) -> World {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-world");
+    World::open_view(&root, &ned_core::View { alternate: alternate.map(Into::into), as_of: as_of.map(Into::into) }).unwrap()
+}
+
+#[test]
+fn an_alternate_overrides_only_what_it_says() {
+    let canon = world();
+    let alt = view(Some("Quiet Bell"), None);
+    assert_eq!(canon.alternates, ["Quiet Bell"]);
+    assert_eq!(canon.notes.len(), alt.notes.len(), "overrides are not extra notes");
+    let maud = alt.note(alt.find("Maud Quillon").unwrap());
+    assert!(maud.text.contains("- Home: [[Pell]]") && !maud.text.contains("Tarn Abbey]]\n"));
+    assert!(maud.text.contains("- Born: 17 Thaw 180"), "other facts stay");
+    assert!(maud.text.contains("never took the bell"));
+    assert_eq!(maud.tags, ["ally"]);
+    assert!(maud.from_alternate.is_some());
+    assert!(alt.set_tags(maud.id, &[]).is_err(), "an alternate view is read only");
+}
+
+#[test]
+fn the_reader_view_shows_only_what_was_shown() {
+    let one = view(None, Some("01"));
+    assert!(one.find("02 The Weight of Brass").is_none());
+    let tobin = one.note(one.find("Tobin Dray").unwrap());
+    assert!(!tobin.text.contains("left the loft open") && !tobin.text.contains("courier"), "{}", tobin.text);
+    let ilsabet = one.note(one.find("Ilsabet Dray").unwrap());
+    assert!(ilsabet.text.contains("- Home: [[Stonecap Mill]]") && !ilsabet.text.contains("counts things"), "{}", ilsabet.text);
+    assert!(one.find("Maud Quillon").is_none(), "she is not in chapter one");
+    assert!(one.find("The Missing Bell").is_none(), "the plan is the author's");
+    assert!(one.events.is_empty() && one.scenes.len() == 2 && one.checks.is_empty());
+
+    let two = view(None, Some("02"));
+    assert!(two.note(two.find("Tobin Dray").unwrap()).text.contains("left the loft open"));
+    assert!(two.note(two.find("Maud Quillon").unwrap()).text.contains("Inspector of weights"));
+}
+
+#[test]
+fn an_archived_alternate_comes_back() {
+    use ned_core::git;
+    let dir = std::env::temp_dir().join(format!("ned-archive-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("alts/Other Way")).unwrap();
+    let run = |args: &[&str]| git::run(&dir, args).unwrap();
+    run(&["init", "-q"]);
+    run(&["config", "user.email", "test@example.invalid"]);
+    run(&["config", "user.name", "test"]);
+    std::fs::write(dir.join("alts/Other Way/A.md"), "# A\n").unwrap();
+    assert!(git::archive_alternate(&dir, "alts", "Other Way").is_err(), "unsaved work stays");
+    run(&["add", "-A"]);
+    run(&["commit", "-qm", "alt"]);
+    git::archive_alternate(&dir, "alts", "Other Way").unwrap();
+    assert!(!dir.join("alts/Other Way").exists());
+    assert_eq!(git::archived_alternates(&dir), ["other-way"]);
+    run(&["commit", "-qam", "put away"]);
+    git::restore_alternate(&dir, "alts", "Other Way").unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("alts/Other Way/A.md")).unwrap(), "# A\n");
+    std::fs::remove_dir_all(dir).unwrap();
+}

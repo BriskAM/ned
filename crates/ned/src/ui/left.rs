@@ -279,6 +279,7 @@ impl Ned {
             )
             .child(note.title.clone())
             .child(tag_dots(&self.world, id, p))
+            .when(self.world.view.alternate.is_some() && note.from_alternate.is_some(), |d| d.child(icon(IconName::GitFork, p.yellow)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 let path = this.world.note(id).path.clone();
                 if this.current() == Some(id) {

@@ -34,6 +34,17 @@ ned finds a table by its column names.
 
 Dates are written as day, month, year: `14 Shear 212`.
 
+## Alternates and the reader view
+
+An alternate is a folder `alts/<name>/` with only what differs. `Name — <name>.md` overrides
+`Name.md`: its facts replace facts with the same key, and its `##` sections replace sections with
+the same heading. A new title is a new note. Put a chapter in it with the same name to replace one.
+
+The reader view comes from the chapters and from a table of `Chapter | Note | Section |
+What the reader learns`. Add rows after each chapter. Never copy note text into it.
+
+Rules for this world are in `ned.md`. Run `ned check --all` after a change.
+
 ## Commands
 
 `ned check`, `ned find`, `ned show`, `ned links`, `ned names`, `ned travel`, `ned list`,

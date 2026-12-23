@@ -10,9 +10,11 @@ mod checks;
 mod group;
 pub mod map;
 mod rename;
+mod view;
 
 pub use checks::Check;
 pub use rename::Rename;
+pub use view::{Reveal, Rules, View};
 pub use group::{COLOURS, GroupBy, Resident, tags_in, with_tags};
 
 use anyhow::{Context as _, Result};
@@ -44,6 +46,7 @@ impl Kind {
             "objects" | "items" | "entities" => Kind::Object,
             "lore" | "history" | "systems" | "societies" => Kind::Lore,
             "plans" | "arcs" | "planning" | "threads" => Kind::Plan,
+            "continuity" => Kind::Reference,
             "events" | "timeline" => Kind::Event,
             "maps" => Kind::Map,
             "reference" => Kind::Reference,
@@ -78,6 +81,8 @@ pub struct Note {
     pub parsed: md::Parsed,
     pub aliases: Vec<String>,
     pub tags: Vec<String>,
+    /// The override file, when an alternate changes this note.
+    pub from_alternate: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,34 +114,32 @@ pub struct World {
     /// For each chapter, the notes its text names. For each note, the chapters
     /// that name it.
     named: Vec<Vec<Id>>,
+    pub rules: Rules,
+    /// Which timeline and which point of the story this is.
+    pub view: View,
+    pub alternates: Vec<String>,
 }
 
 impl World {
+    /// The full canon.
     pub fn open(root: &Path) -> Result<World> {
-        let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
-        let mut files = Vec::new();
-        collect(&root, &mut files)?;
-        files.sort();
+        World::open_view(root, &View::default())
+    }
 
+    pub fn open_view(root: &Path, view: &View) -> Result<World> {
+        let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
+        let rules = view::Rules::of(&root);
+        let mut sources = view::sources(&root, &rules, view.alternate.as_deref())?;
+        if let Some(chapter) = &view.as_of {
+            let full = World::build(root.clone(), rules.clone(), view.clone(), sources);
+            sources = full.reader_sources(chapter)?;
+        }
+        Ok(World::build(root, rules, view.clone(), sources))
+    }
+
+    fn build(root: PathBuf, rules: view::Rules, view: View, sources: Vec<view::Source>) -> World {
         let mut notes = Vec::new();
-        for path in files {
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-            if matches!(title.as_str(), "README" | "AGENTS" | "CLAUDE") {
-                continue;
-            }
-            // The nearest folder that says what kind of note this is.
-            let kind = path
-                .strip_prefix(&root)
-                .ok()
-                .and_then(Path::parent)
-                .into_iter()
-                .flat_map(|p| p.components().rev())
-                .map(|c| Kind::from_folder(&c.as_os_str().to_string_lossy()))
-                .find(|k| *k != Kind::Note)
-                .unwrap_or(Kind::Note);
+        for view::Source { path, title, kind, text, from_alternate } in sources {
             let parsed = md::parse(&text);
             let aliases = parsed
                 .fields
@@ -147,7 +150,7 @@ impl World {
                 .filter(|a| !a.is_empty())
                 .collect();
             let tags = parsed.fields.iter().filter(|f| f.key.eq_ignore_ascii_case("Tags")).flat_map(|f| group::tags_in(&f.value)).collect();
-            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases, tags });
+            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases, tags, from_alternate });
         }
 
         let by_name = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
@@ -166,7 +169,11 @@ impl World {
             tag_colours: Vec::new(),
             lower: Vec::new(),
             named: Vec::new(),
+            alternates: Vec::new(),
+            rules,
+            view,
         };
+        world.alternates = view::alternates(&world.root, &world.rules);
         world.lower = world.notes.iter().map(|n| n.text.to_lowercase()).collect();
         world.link();
         world.routes = travel::routes(&world);
@@ -188,8 +195,11 @@ impl World {
             }
             world.named[chapter] = ids;
         }
-        world.checks = world.find_checks();
-        Ok(world)
+        // The reader view leaves out facts on purpose, so it has no checks.
+        if world.view.as_of.is_none() {
+            world.checks = world.find_checks();
+        }
+        world
     }
 
     fn link(&mut self) {
@@ -319,22 +329,4 @@ impl World {
         out.push_str(&note.text[at..]);
         out
     }
-}
-
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" || name == "node_modules" {
-            continue;
-        }
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            collect(&entry.path(), out)?;
-        } else if kind.is_file() && name.ends_with(".md") {
-            out.push(entry.path());
-        }
-    }
-    Ok(())
 }

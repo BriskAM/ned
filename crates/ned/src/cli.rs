@@ -1,13 +1,14 @@
 //! The `ned` commands that an agent uses. They answer from the same code as
 //! the app, and never change a note.
 
-use ned_core::{GroupBy, Id, Kind, World, travel};
+use ned_core::{GroupBy, Id, Kind, View, World, travel};
 use serde_json::json;
 use std::path::PathBuf;
 
 const USAGE: &str = "\
 ned [folder]                        open a world
 ned check                           list problems
+      [--all]                       canon, then what each alternate adds
 ned find <text>                     search names
 ned show <note>                     one note: kind, names, facts
 ned links <note>                    links in and out, with reasons
@@ -23,13 +24,17 @@ ned new <kind> <name>               make a note from a template
 ned rename <note> <new name>        rename, and repair every link [--dry-run]
 ned context <note>                  all facts of one note, for an agent
 ned init <folder>                   make an empty world
+ned alt [list]                      alternates in use and archived
+ned alt archive|restore <name>      put one away into git history, or bring it back
 ned formats                         the file formats, for AGENTS.md
 
 Options for all commands: --world <folder>, --json
+      --alt <name>      read an alternate timeline
+      --as-of <chapter> only what the reader has seen by then
 Only tag, rename, new and init write files.";
 
 pub fn is_command(first: Option<&str>) -> bool {
-    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "rename" | "context" | "init" | "formats" | "help" | "--help" | "-h"))
+    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "rename" | "alt" | "context" | "init" | "formats" | "help" | "--help" | "-h"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -46,6 +51,7 @@ fn command(args: &[String]) -> Result<i32, String> {
     let mut words = Vec::new();
     let (mut root, mut by, mut month, mut as_json) = (None, Vec::new(), None, false);
     let (mut kind, mut tag, mut group, mut dry) = (None, None, None, false);
+    let (mut view, mut all) = (View::default(), false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -55,6 +61,9 @@ fn command(args: &[String]) -> Result<i32, String> {
             "--month" => month = Some(value()?),
             "--json" => as_json = true,
             "--dry-run" => dry = true,
+            "--alt" => view.alternate = Some(value()?),
+            "--as-of" => view.as_of = Some(value()?),
+            "--all" => all = true,
             "--kind" => kind = Some(value()?),
             "--tag" => tag = Some(value()?.to_lowercase()),
             "--group" => group = Some(value()?),
@@ -81,7 +90,10 @@ fn command(args: &[String]) -> Result<i32, String> {
         _ => {}
     }
     let root = root.or_else(|| std::env::var_os("NED_WORLD").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
-    let world = World::open(&root).map_err(|e| format!("{e:#}"))?;
+    if matches!(command, "tag" | "rename" | "new") && !view.is_full_canon() {
+        return Err(format!("{command} changes canon files. Run it without --alt and --as-of."));
+    }
+    let world = World::open_view(&root, &view).map_err(|e| format!("{e:#}"))?;
     let title = |id: Id| world.note(id).title.clone();
     let find = |i: usize| -> Result<Id, String> {
         let name = words.get(i).ok_or("a name is missing")?;
@@ -89,6 +101,24 @@ fn command(args: &[String]) -> Result<i32, String> {
     };
 
     match command {
+        "check" if all => {
+            let mut found = world.checks.len();
+            println!("canon: {found} problem(s)");
+            for c in &world.checks {
+                println!("  {}: {}", c.title, c.detail);
+            }
+            let canon: std::collections::HashSet<&str> = world.checks.iter().map(|c| c.detail.as_str()).collect();
+            for name in &world.alternates {
+                let alt = World::open_view(&world.root, &View { alternate: Some(name.clone()), as_of: None }).map_err(|e| format!("{e:#}"))?;
+                let new: Vec<_> = alt.checks.iter().filter(|c| !canon.contains(c.detail.as_str())).collect();
+                found += new.len();
+                println!("{name}: {} new problem(s)", new.len());
+                for c in new {
+                    println!("  {}: {}", c.title, c.detail);
+                }
+            }
+            Ok(i32::from(found > 0))
+        }
         "check" => {
             let checks = &world.checks;
             if as_json {
@@ -157,6 +187,33 @@ fn command(args: &[String]) -> Result<i32, String> {
                     println!("{} → {}  {}  {} km  {:.2} h", title(l.from), title(l.to), l.mode, l.km, l.hours);
                 }
                 println!("Total {:.2} h, {} day(s)", trip.hours, trip.days);
+            }
+            Ok(0)
+        }
+        "alt" => {
+            let folder = &world.rules.alternates;
+            let name = words.get(2..).map(|w| w.join(" ")).filter(|n| !n.is_empty());
+            match (words.get(1).map(String::as_str), name) {
+                (None | Some("list"), _) => {
+                    for name in &world.alternates {
+                        println!("in use\t{name}");
+                    }
+                    for name in ned_core::git::archived_alternates(&world.root) {
+                        if !world.alternates.iter().any(|a| ned_core::map::slug(a) == name) {
+                            println!("archived\t{name}");
+                        }
+                    }
+                }
+                (Some("archive"), Some(name)) => {
+                    let tag = ned_core::git::archive_alternate(&world.root, folder, &name).map_err(|e| format!("{e:#}"))?;
+                    println!("Archived {name} as the git tag {tag}. Commit the removal when you are ready.");
+                    println!("The tag must go to your other machine too: git push <remote> {tag}");
+                }
+                (Some("restore"), Some(name)) => {
+                    ned_core::git::restore_alternate(&world.root, folder, &name).map_err(|e| format!("{e:#}"))?;
+                    println!("Restored {name}.");
+                }
+                _ => return Err("use: ned alt [list | archive <name> | restore <name>]".into()),
             }
             Ok(0)
         }

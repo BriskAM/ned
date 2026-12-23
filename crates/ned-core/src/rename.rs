@@ -20,6 +20,9 @@ impl World {
     pub fn plan_rename(&self, id: Id, name: &str) -> Result<Rename> {
         let name = name.trim();
         let old = self.note(id);
+        if !self.view.is_full_canon() {
+            bail!("rename needs the full canon view");
+        }
         if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\', '[', ']', '|', '#']) {
             bail!("{name:?} cannot be a file name and a link");
         }

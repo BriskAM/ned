@@ -130,6 +130,17 @@ const STEPS: &[(&str, Step)] = &[
         ned.filter_menu = false;
         ned.told = true;
     }),
+    ("11-alternate", |ned, _, cx| {
+        ned.tag_filter = None;
+        ned.group_by = ned_core::GroupBy::Kind;
+        ned.set_view(ned_core::View { alternate: Some("Quiet Bell".into()), as_of: None }, cx);
+        open(ned, "Maud Quillon", cx);
+    }),
+    ("12-as-of", |ned, _, cx| {
+        ned.set_view(ned_core::View { alternate: None, as_of: Some("01 The Empty Loft".into()) }, cx);
+        open(ned, "Tobin Dray", cx);
+        ned.view_menu = Some(crate::app::ViewMenu::AsOf);
+    }),
 ];
 
 pub fn run(window: AnyWindowHandle, ned: Entity<Ned>, out: PathBuf, cx: &mut App) {

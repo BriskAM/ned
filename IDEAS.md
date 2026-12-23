@@ -18,9 +18,13 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Borrow what is interesting from Lorewright | ongoing, see below |
 | A small filter icon in place of rows of chips | done |
 | Clean, minimal UI like Zed. Quiet timeline. This is a standing rule. | done for now; keep |
-| Two views of the codex: everything, and only what the prose has shown so far | open: proposal is to work it out, not copy notes |
-| A character enters the current view only after appearing in the prose | open |
-| Each alternate timeline has its own codex | open: proposal is differences only |
+| Two views of the codex: everything, and only what the prose has shown so far | done: worked out, not copied |
+| A character enters the current view only after appearing in the prose | done, rule in `ned.md` |
+| Each alternate timeline has its own codex | done: overrides only |
+| Update rules that can be set | done: `ned.md` |
+| Jobs that check conflicts | done: `ned check --all` |
+| Storage efficiency; old alternates archived and restored | done: git tags, no archive files |
+| Another version control if better | decided: keep git |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 

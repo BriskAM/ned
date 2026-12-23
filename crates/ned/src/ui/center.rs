@@ -157,7 +157,7 @@ impl Ned {
                     Some(map) => self.map_view(index, map, p, cx).into_any_element(),
                     None => self.reading_view(index, id, p, cx).into_any_element(),
                 },
-                None => div().p_8().text_color(p.muted).child("This file is gone.").into_any_element(),
+                None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
             },
         };
 
@@ -236,6 +236,13 @@ impl Ned {
                     .child(tag.clone())
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
+        }
+        // Other views are read only.
+        if !self.world.view.is_full_canon() {
+            if let (Some(name), Some(_)) = (&self.world.view.alternate, &note.from_alternate) {
+                bar = bar.child(div().px_1p5().text_color(p.yellow).child(format!("changed in {name}")));
+            }
+            return bar;
         }
         let open = self.tag_menu == Some(id) && self.focused == pane;
         bar = bar.child(icon_button(("add-tag", pane), IconName::Tag, open, p).on_click(cx.listener(move |this, _, _, cx| {

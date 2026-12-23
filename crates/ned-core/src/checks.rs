@@ -68,6 +68,20 @@ impl World {
             }
         }
 
+        for scene in &self.scenes {
+            let Some(when) = cal.parse(&scene.date) else { continue };
+            for person in &scene.people {
+                let born = self.note(*person).parsed.fields.iter().find(|f| f.key.eq_ignore_ascii_case("Born"));
+                if born.and_then(|f| cal.parse(&f.value)).is_some_and(|born| cal.last_ordinal(when) < cal.ordinal(born)) {
+                    out.push(Check {
+                        title: "Date conflict",
+                        detail: format!("{} is in the scene {} of {}, before birth.", name(*person), scene.name, scene.date),
+                        note: *person,
+                    });
+                }
+            }
+        }
+
         // The hour of each scene since the start of year 0.
         let mut stops: Vec<(Id, f64, Id, String)> = Vec::new();
         for scene in &self.scenes {
@@ -104,6 +118,50 @@ impl World {
                 }
             }
         }
+        self.check_reveals(&mut out);
+        self.check_overrides(&mut out);
+        out.retain(|c| !self.rules.checks_off.iter().any(|off| off.eq_ignore_ascii_case(c.title)));
         out
+    }
+
+    /// Every reveal row names a real chapter, note and part.
+    fn check_reveals(&self, out: &mut Vec<Check>) {
+        for r in crate::view::reveals(self) {
+            let mut bad = |detail: String| out.push(Check { title: "Broken reveal", detail, note: r.from });
+            if self.find(&r.chapter).is_none_or(|c| self.note(c).kind != Kind::Chapter) {
+                bad(format!("A reveal row names the chapter {}, which does not exist.", r.chapter));
+            }
+            let Some(note) = self.find(&r.note) else {
+                bad(format!("A reveal row names {}, which does not exist.", r.note));
+                continue;
+            };
+            let parsed = &self.note(note).parsed;
+            let part = r.section.to_lowercase();
+            if !part.is_empty() && !parsed.fields.iter().any(|f| f.key.to_lowercase() == part) && !parsed.headings.iter().any(|h| h.text.to_lowercase() == part) {
+                bad(format!("A reveal row shows {} of {}, which has no such fact or section.", r.section, r.note));
+            }
+        }
+    }
+
+    /// An override that says what canon says will drift when canon changes.
+    fn check_overrides(&self, out: &mut Vec<Check>) {
+        if self.view.alternate.is_none() {
+            return;
+        }
+        for note in &self.notes {
+            let Some(over) = &note.from_alternate else { continue };
+            if *over == note.path {
+                continue;
+            }
+            let (Ok(base), Ok(over)) = (std::fs::read_to_string(&note.path), std::fs::read_to_string(over)) else { continue };
+            let canon: std::collections::HashSet<&str> = base.lines().filter(|l| l.starts_with("- ")).collect();
+            for line in over.lines().filter(|l| canon.contains(l)) {
+                out.push(Check {
+                    title: "Override changes nothing",
+                    detail: format!("{} repeats a canon line: {}", note.title, line.trim_start_matches("- ")),
+                    note: note.id,
+                });
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@ mod left;
 mod map;
 mod right;
 
-use crate::app::{BottomTab, Ned};
+use crate::app::{BottomTab, Ned, ViewMenu};
 use crate::theme::Palette;
 use crate::{OpenNote, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::assets::IconName;
@@ -16,7 +16,7 @@ use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use ned_core::Kind;
+use ned_core::{Kind, View};
 
 pub fn icon(name: IconName, color: Hsla) -> Icon {
     Icon::new(name).xsmall().text_color(color)
@@ -128,6 +128,7 @@ impl Ned {
                         .child(icon(IconName::GitBranch, p.muted))
                         .child(self.git.status.branch.clone()),
                 )
+                .child(self.view_switch(p, cx))
                 .child(div().flex_1())
                 .child(
                     chip("title-search", false, p)
@@ -136,6 +137,61 @@ impl Ned {
                         .on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx))),
                 ),
         )
+    }
+
+    /// The two choices of what to read: the timeline, and how far.
+    fn view_switch(&self, p: Palette, cx: &mut Context<Self>) -> Div {
+        let view = &self.world.view;
+        let timeline = view.alternate.clone().unwrap_or_else(|| "Canon".into());
+        let as_of = view.as_of.as_ref().map_or("All chapters".into(), |c| format!("As of {c}"));
+        let mut row = div().flex().items_center().gap_0p5().text_xs();
+        for (menu, label, changed, name) in [
+            (ViewMenu::Timeline, timeline, view.alternate.is_some(), IconName::GitFork),
+            (ViewMenu::AsOf, as_of, view.as_of.is_some(), IconName::BookOpen),
+        ] {
+            row = row.child(
+                chip(("view", menu as usize), self.view_menu == Some(menu), p)
+                    .when(changed, |d| d.text_color(p.yellow))
+                    .child(icon(name, if changed { p.yellow } else { p.muted }))
+                    .child(label)
+                    .child(icon(IconName::ChevronDown, p.muted))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.view_menu = if this.view_menu == Some(menu) { None } else { Some(menu) };
+                        cx.notify();
+                    })),
+            );
+        }
+        row
+    }
+
+    fn view_choices(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = self.world.view.clone();
+        // The chapter list comes from the whole story, not from the view.
+        let choices: Vec<(String, View)> = match which {
+            ViewMenu::Timeline => std::iter::once(None)
+                .chain(self.world.alternates.iter().cloned().map(Some))
+                .map(|a| (a.clone().unwrap_or_else(|| "Canon".into()), View { alternate: a, as_of: view.as_of.clone() }))
+                .collect(),
+            ViewMenu::AsOf => std::iter::once(None)
+                .chain(self.chapter_titles.iter().cloned().map(Some))
+                .map(|c| (c.clone().unwrap_or_else(|| "All chapters".into()), View { alternate: view.alternate.clone(), as_of: c }))
+                .collect(),
+        };
+        let mut list = menu(p).top(px(34.)).left(px(if which == ViewMenu::Timeline { 190. } else { 270. })).w(px(240.));
+        for (i, (label, next)) in choices.into_iter().enumerate() {
+            list = list.child(menu_row(("choice", i), next == view, p).child(label).on_click(cx.listener(move |this, _, _, cx| this.set_view(next.clone(), cx))));
+        }
+        div()
+            .id("view-shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.view_menu = None;
+                cx.notify();
+            }))
+            .child(list)
     }
 
     fn status_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -292,6 +348,7 @@ impl Render for Ned {
             .child(self.title_bar(p, cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(p, cx))
+            .when_some(self.view_menu, |d, which| d.child(self.view_choices(which, p, cx)))
             .when(self.search_open, |d| d.child(self.search_overlay(p, cx)));
         self.actions(root, cx)
     }

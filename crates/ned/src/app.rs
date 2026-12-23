@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
 use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
-use ned_core::{GroupBy, Id, Kind, World, git};
+use ned_core::{GroupBy, Id, Kind, View, World, git};
 use notify::Watcher as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -62,6 +62,12 @@ pub enum BottomTab {
     Travel,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum ViewMenu {
+    Timeline,
+    AsOf,
+}
+
 /// What git says, read away from the UI thread.
 #[derive(Default)]
 pub struct GitData {
@@ -93,6 +99,10 @@ pub struct Ned {
     pub filter_menu: bool,
     /// The timeline shows reading order, not world time.
     pub told: bool,
+    /// Which title bar menu is open: the timeline or the chapter.
+    pub view_menu: Option<ViewMenu>,
+    /// Every chapter of the current timeline, also those after the view.
+    pub chapter_titles: Vec<String>,
     pub show_left: bool,
     pub show_right: bool,
     pub show_bottom: bool,
@@ -114,6 +124,10 @@ pub struct Ned {
     _reload: Task<()>,
     git_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn titles(world: &World) -> Vec<String> {
+    world.chapters().into_iter().map(|id| world.note(id).title.clone()).collect()
 }
 
 impl Ned {
@@ -143,6 +157,7 @@ impl Ned {
         focus.focus(window, cx);
 
         let mut this = Ned {
+            chapter_titles: titles(&world),
             pages: Default::default(),
             layout: crate::ui::graph::layout(&world),
             world,
@@ -158,6 +173,7 @@ impl Ned {
             tag_menu: None,
             filter_menu: false,
             told: false,
+            view_menu: None,
             show_left: true,
             show_right: true,
             show_bottom: true,
@@ -219,6 +235,38 @@ impl Ned {
     pub fn open_diff(&mut self, path: PathBuf, rev: String, cx: &mut Context<Self>) {
         let text = git::word_diff(&self.world.root, &rev, &path).unwrap_or_else(|e| e.to_string());
         self.open_tab(Tab::Diff { path, rev, text }, cx);
+    }
+
+    /// Shows another timeline or another point of the story.
+    pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        match World::open_view(&self.world.root, &view) {
+            Ok(world) => {
+                if view.as_of.is_none() {
+                    self.chapter_titles = titles(&world);
+                }
+                self.layout = crate::ui::graph::layout(&world);
+                self.world = world;
+                self.pages.borrow_mut().clear();
+                self.tag_menu = None;
+                // Tabs for notes that this view does not have are closed.
+                let world = &self.world;
+                for pane in &mut self.panes {
+                    let here = |tab: &Tab| {
+                        let (Tab::Note(path) | Tab::Diff { path, .. }) = tab;
+                        world.find_path(path).is_some()
+                    };
+                    let active = pane.tab().cloned();
+                    pane.tabs.retain(|t| here(t));
+                    pane.back.retain(|t| here(t));
+                    pane.forward.retain(|t| here(t));
+                    pane.active = active.and_then(|a| pane.tabs.iter().position(|t| *t == a)).unwrap_or(pane.tabs.len().saturating_sub(1));
+                }
+                self.refresh_git(cx);
+            }
+            Err(error) => self.git.error = Some(format!("{error:#}")),
+        }
+        self.view_menu = None;
+        cx.notify();
     }
 
     pub fn filter_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
@@ -399,10 +447,10 @@ impl Ned {
                     continue;
                 }
                 while rx.try_recv().is_ok() {}
-                let Ok(root) = this.read_with(cx, |this, _| this.world.root.clone()) else { return };
+                let Ok((root, view)) = this.read_with(cx, |this, _| (this.world.root.clone(), this.world.view.clone())) else { return };
                 let world = cx
                     .background_spawn(async move {
-                        World::open(&root).map(|world| (crate::ui::graph::layout(&world), world))
+                        World::open_view(&root, &view).map(|world| (crate::ui::graph::layout(&world), world))
                     })
                     .await;
                 if let Ok((layout, world)) = world {
@@ -538,6 +586,7 @@ impl Ned {
             let _ = this.update_in(cx, |this, _, cx| {
                 if let Ok(world) = World::open(&path) {
                     this.layout = crate::ui::graph::layout(&world);
+                    this.chapter_titles = titles(&world);
                     this.world = world;
                     this.pages.borrow_mut().clear();
                     this.panes = vec![Pane::default()];
