@@ -257,9 +257,10 @@ pub fn apply(cx: &mut App) {
         theme.colors.muted = p.panel;
         theme.colors.muted_foreground = p.muted;
         theme.colors.border = p.border;
-        theme.colors.link = p.accent;
-        theme.colors.link_hover = p.accent;
-        theme.colors.link_active = p.accent;
+        // A link is a softer shade of the text, and lights up under the pointer.
+        theme.colors.link = p.text.blend(p.muted.opacity(0.6));
+        theme.colors.link_hover = p.text.blend(gpui_kit::white().opacity(if theme.is_dark() { 0.8 } else { 0. }));
+        theme.colors.link_active = theme.colors.link_hover;
         theme.colors.popover = p.panel;
         theme.colors.popover_foreground = p.text;
         theme.colors.title_bar = p.bar;
