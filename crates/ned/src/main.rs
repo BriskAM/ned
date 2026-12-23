@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -83,6 +83,21 @@ fn main() {
             KeyBinding::new("cmd-shift-[", PrevTab, None),
             KeyBinding::new("ctrl-tab", NextTab, None),
             KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+            KeyBinding::new("cmd-1", ShowTerminal, None),
+            KeyBinding::new("cmd-2", ShowTimeline, None),
+            KeyBinding::new("cmd-3", ShowGitGraph, None),
+            KeyBinding::new("cmd-4", ShowScenes, None),
+            KeyBinding::new("cmd-5", ShowTravel, None),
+            KeyBinding::new("cmd-6", ShowAssets, None),
+            KeyBinding::new("cmd-shift-l", ShowLinks, None),
+            KeyBinding::new("ctrl-shift-g", ShowChanges, None),
+            KeyBinding::new("cmd-shift-h", ShowHistory, None),
+            KeyBinding::new("cmd-shift-w", ShowWorld, None),
+            KeyBinding::new("cmd-shift-e", ShowFiles, None),
+            KeyBinding::new("cmd-n", NewNote, None),
+            KeyBinding::new("cmd-alt-o", PickProject, None),
+            KeyBinding::new("cmd-alt-b", PickBranch, None),
+            KeyBinding::new("cmd-alt-t", PickTheme, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());

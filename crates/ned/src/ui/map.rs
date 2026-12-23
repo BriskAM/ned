@@ -3,6 +3,7 @@
 //! drag to move.
 
 use super::bottom::hours;
+use super::web::{Dot, Edge, OnDot, Web};
 use super::{chip, icon};
 use crate::app::Ned;
 use crate::theme::Palette;
@@ -251,6 +252,23 @@ impl Ned {
             .inset_0()
             .size_full(),
         );
+        // The same map as a graph: true places, and roads with their lengths.
+        let graph = self.map_graph.then(|| {
+            let held = world.place_graph(&map);
+            let dots = held
+                .places
+                .iter()
+                .map(|&(id, x, y)| {
+                    let chosen = Some(id) == from || Some(id) == target;
+                    // A place inside another one here, such as an inn in a town.
+                    let quiet = world.links_from(id).iter().any(|e| e.label.eq_ignore_ascii_case("Part of") && held.places.iter().any(|p| p.0 == e.to));
+                    Dot { id, at: (x, y), label: world.note(id).title.clone(), colour: if chosen { p.accent } else { p.kind(world.note(id).kind) }, big: chosen, quiet }
+                })
+                .collect();
+            let lit = |a: Id, b: Id| trip.iter().flat_map(|t| &t.legs).any(|l| (l.from, l.to) == (a, b) || (l.from, l.to) == (b, a));
+            let edges = held.roads.into_iter().map(|(a, b, label)| Edge { a, b, lit: lit(held.places[a].0, held.places[b].0), label: (!label.is_empty()).then_some(label) }).collect();
+            Web { key: format!("map-{}", key.display()), dots, edges, ratio: Some(ratio), named: true }
+        });
         for (i, &(id, x, y)) in map.pins.iter().enumerate() {
             let chosen = Some(id) == target;
             let start = Some(id) == from;
@@ -326,8 +344,29 @@ impl Ned {
             (Some(from), None) => bar.text_color(p.muted).child(format!("Times from {}. Click a place to see the way.", name(from))).child(div().flex_1()),
             _ => bar.text_color(p.muted).child("⌘ click a place to open it.").child(div().flex_1()),
         };
-        let bar = self.zoom_bar(bar, &key, pane, ratio, p, cx);
-        let area = self.zoom_area(pane, &key, ratio, picture, cx);
+        for (i, (label, on)) in [("Picture", false), ("Graph", true)].into_iter().enumerate() {
+            bar = bar.child(chip(("map-as", pane * 10 + i), self.map_graph == on, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                this.map_graph = on;
+                cx.notify();
+            })));
+        }
+        let area = match graph {
+            Some(web) => {
+                let pick: OnDot = std::rc::Rc::new(|this, id, event, _, cx| {
+                    if event.modifiers().platform {
+                        this.open_popup(id, cx);
+                    } else {
+                        this.travel_to = Some(this.world.note(id).path.clone());
+                        cx.notify();
+                    }
+                });
+                div().flex_1().min_h_0().child(self.web(web, pick, p, cx)).into_any_element()
+            }
+            None => {
+                bar = self.zoom_bar(bar, &key, pane, ratio, p, cx);
+                self.zoom_area(pane, &key, ratio, picture, cx).into_any_element()
+            }
+        };
         div().id(("map", pane)).size_full().flex().flex_col().child(bar).child(area)
     }
 }

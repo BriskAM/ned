@@ -90,3 +90,6 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Stage one file, stash and push from the git panel | done |
 | Git graph, and a timeline that looks like it | done |
 | Links in a soft white, underlined only on hover | done |
+| Graphs you can drag, zoom and point at, like Obsidian | done |
+| The map as a graph: true places, distances on the lines | done |
+| Guide lines in the tree, hints with shortcuts | done |

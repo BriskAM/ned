@@ -1,91 +1,43 @@
-//! A small link graph. The same world always gives the same picture.
+//! The link graphs. The same world always gives the same picture.
 
-use super::icon;
-use crate::OpenNote;
+use super::web::{Dot, Edge, Web};
 use crate::theme::Palette;
-use gpui_kit::assets::IconName;
-use gpui_kit::prelude::*;
-use gpui_kit::*;
 use ned_core::{Id, Kind, World};
 
-struct Node {
-    id: Id,
-    at: (f32, f32),
+fn dot(world: &World, id: Id, at: (f32, f32), big: bool, p: Palette) -> Dot {
+    let note = world.note(id);
+    Dot { id, at, label: note.title.clone(), colour: p.kind(note.kind), big, quiet: false }
 }
 
-fn draw(world: &World, nodes: Vec<Node>, edges: Vec<(usize, usize)>, centre: Option<Id>, labels: bool, height: f32, p: Palette) -> impl IntoElement {
-    let lines: Vec<((f32, f32), (f32, f32))> = edges.iter().map(|&(a, b)| (nodes[a].at, nodes[b].at)).collect();
-    let line_color = p.border;
-    let mut graph = div().relative().flex_none().w_full().h(px(height)).child(
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                for (a, b) in &lines {
-                    let at = |(x, y): (f32, f32)| point(bounds.origin.x + bounds.size.width * x, bounds.origin.y + bounds.size.height * y);
-                    let mut path = PathBuilder::stroke(px(1.));
-                    path.move_to(at(*a));
-                    path.line_to(at(*b));
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, line_color);
-                    }
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
-        .size_full(),
-    );
-    for node in nodes {
-        let note = world.note(node.id);
-        let id = node.id;
-        let big = centre == Some(id);
-        let size = if big { 12. } else { 8. };
-        graph = graph.child(
-            div()
-                .id(("node", id))
-                .absolute()
-                .left(relative(node.at.0))
-                .top(relative(node.at.1))
-                .ml(px(-48.))
-                .mt(px(-size / 2.))
-                .w(rems(96./14.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .cursor_pointer()
-                .child(div().size(px(size)).rounded_full().bg(p.kind(note.kind)))
-                .when(labels || big, |d| d.child(div().text_size(rems(10./14.)).whitespace_nowrap().text_color(if big { p.text } else { p.muted }).child(note.title.clone())))
-                .on_click(move |event, window, cx| window.dispatch_action(Box::new(OpenNote { id, tab: event.modifiers().platform }), cx)),
-        );
-    }
-    graph
+fn edge(a: usize, b: usize) -> Edge {
+    Edge { a, b, label: None, lit: false }
 }
 
-/// One note in the middle, its neighbours around it.
-pub fn local(world: &World, centre: Id, p: Palette) -> AnyElement {
+/// One note in the middle, its neighbours around it. `None` when it has none.
+pub fn local(world: &World, centre: Id, p: Palette) -> Option<Web> {
     let around: Vec<Id> = world.neighbors(centre).into_iter().map(|e| e.to).filter(|id| !matches!(world.note(*id).kind, Kind::Reference | Kind::Chapter)).take(10).collect();
     if around.is_empty() {
-        return div().px_2().flex().gap_1().text_color(p.muted).child(icon(IconName::Network, p.muted)).child("No links yet").into_any_element();
+        return None;
     }
     let n = around.len() as f32;
-    let mut nodes = vec![Node { id: centre, at: (0.5, 0.48) }];
+    let mut dots = vec![dot(world, centre, (0.5, 0.48), true, p)];
     let mut edges = Vec::new();
     for (i, id) in around.iter().enumerate() {
         let angle = std::f32::consts::TAU * i as f32 / n - std::f32::consts::FRAC_PI_2 + 0.3;
         // Every second node sits a little closer, so labels collide less.
         let r = if i % 2 == 0 { 1.0 } else { 0.78 };
-        nodes.push(Node { id: *id, at: (0.5 + 0.34 * r * angle.cos(), 0.48 + 0.40 * r * angle.sin()) });
-        edges.push((0, i + 1));
+        dots.push(dot(world, *id, (0.5 + 0.34 * r * angle.cos(), 0.48 + 0.40 * r * angle.sin()), false, p));
+        edges.push(edge(0, i + 1));
     }
-    for a in 1..nodes.len() {
-        for b in a + 1..nodes.len() {
+    for a in 1..dots.len() {
+        for b in a + 1..dots.len() {
             let joined = |x: Id, y: Id| world.links_from(x).iter().any(|e| e.to == y);
-            if joined(nodes[a].id, nodes[b].id) || joined(nodes[b].id, nodes[a].id) {
-                edges.push((a, b));
+            if joined(dots[a].id, dots[b].id) || joined(dots[b].id, dots[a].id) {
+                edges.push(edge(a, b));
             }
         }
     }
-    draw(world, nodes, edges, Some(centre), true, 250., p).into_any_element()
+    Some(Web { key: format!("note-{}", world.note(centre).path.display()), dots, edges, ratio: None, named: true })
 }
 
 /// The most linked entries of the world, and where each one sits.
@@ -161,7 +113,8 @@ pub fn layout(world: &World) -> Layout {
     Layout { at: xs.into_iter().zip(ys).collect(), ids, edges }
 }
 
-pub fn whole(world: &World, layout: &Layout, current: Option<Id>, p: Palette) -> impl IntoElement {
-    let nodes = layout.ids.iter().zip(&layout.at).map(|(&id, &at)| Node { id, at }).collect();
-    draw(world, nodes, layout.edges.clone(), current, layout.ids.len() <= 14, 320., p)
+pub fn whole(world: &World, layout: &Layout, current: Option<Id>, p: Palette) -> Web {
+    let dots = layout.ids.iter().zip(&layout.at).map(|(&id, &at)| dot(world, id, at, current == Some(id), p)).collect();
+    let edges = layout.edges.iter().map(|&(a, b)| edge(a, b)).collect();
+    Web { key: "project".into(), dots, edges, ratio: None, named: layout.ids.len() <= 14 }
 }

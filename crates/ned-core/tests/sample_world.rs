@@ -457,6 +457,19 @@ fn files_can_be_staged_stashed_and_pushed() {
 }
 
 #[test]
+fn a_map_becomes_a_graph_that_keeps_north_up() {
+    let world = World::open(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-world")).unwrap();
+    let id = world.find("Map of the Quern Hills").unwrap();
+    let map = world.map(id).unwrap();
+    let graph = world.place_graph(&map);
+    assert!(graph.places.len() >= map.pins.len().min(3));
+    assert!(!graph.roads.is_empty());
+    for &(id, x, y) in &map.pins {
+        assert!(graph.places.iter().any(|p| *p == (id, x, y)) || map.pins.iter().filter(|p| p.0 == id).count() > 1, "a pin keeps its place");
+    }
+}
+
+#[test]
 fn a_week_can_start_again_each_year() {
     let dir = std::env::temp_dir().join(format!("ned-week-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

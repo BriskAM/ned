@@ -100,8 +100,8 @@ impl Ned {
                 .child(icon(glyph, colour))
                 .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(title))
                 .when(matches!(&popup.tab, Tab::Note(path) | Tab::File(path) if self.dirty(path)), |d| d.child(div().flex_none().size(rems(6./14.)).rounded_full().bg(p.yellow)))
-                .child(icon_button(("popup-tab", i), IconName::Maximize2, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.popup_to_tab(i, cx))))
-                .child(icon_button(("popup-close", i), IconName::X, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, window, cx| this.ask_close_popup(i, window, cx))));
+                .child(super::hint_key(icon_button(("popup-tab", i), IconName::Maximize2, false, p), "Open in a tab", crate::PopupToTab).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.popup_to_tab(i, cx))))
+                .child(super::hint_key(icon_button(("popup-close", i), IconName::X, false, p), "Close", crate::Dismiss).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, window, cx| this.ask_close_popup(i, window, cx))));
             let body = match &popup.tab {
                 Tab::Asset(path) => self.asset_view(100 + i, path, p, cx),
                 Tab::File(path) => self.file_view(100 + i, path, p, cx),

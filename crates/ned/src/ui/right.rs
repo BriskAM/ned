@@ -1,5 +1,6 @@
 //! The right panel: Links or Git, for the focused file or the whole project.
 
+use super::web::OnDot;
 use super::{button, caption, chip, graph, icon, kind_icon, panel_tab, row};
 use crate::app::{Ned, RightMode, Scope};
 use crate::theme::Palette;
@@ -11,6 +12,11 @@ use ned_core::{Check, Id, Kind};
 
 /// A panel list longer than this is not read, and costs time on each frame.
 const MOST_ROWS: usize = 50;
+
+/// A click on a dot opens its note. ⌘ click opens it in a popup.
+fn open_dot() -> OnDot {
+    std::rc::Rc::new(|this, id, event, _, cx| if event.modifiers().platform { this.open_popup(id, cx) } else { this.open(id, cx) })
+}
 
 /// A `git diff --word-diff=plain` text, with old words struck and new words green.
 pub fn diff_text(text: &str, p: Palette) -> Div {
@@ -57,7 +63,13 @@ impl Ned {
         // Two equal tabs, then the scope on its own line.
         let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
         for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Changes"), (RightMode::History, "History")] {
-            head = head.child(panel_tab(label, label, self.right_mode == mode, p).flex_1().on_click(cx.listener(move |this, _, _, cx| {
+            let tab = panel_tab(label, label, self.right_mode == mode, p).flex_1();
+            let tab = match mode {
+                RightMode::Links => super::hint_key(tab, "Links and graph", crate::ShowLinks),
+                RightMode::Git => super::hint_key(tab, "Git changes", crate::ShowChanges),
+                RightMode::History => super::hint_key(tab, "History and checkpoints", crate::ShowHistory),
+            };
+            head = head.child(tab.on_click(cx.listener(move |this, _, _, cx| {
                 this.right_mode = mode;
                 this.refresh_git(cx);
                 cx.notify();
@@ -123,7 +135,10 @@ impl Ned {
         let Some(id) = self.current() else {
             return body.child(caption("Open a note to see its links", p));
         };
-        let mut body = body.child(graph::local(&self.world, id, p));
+        let mut body = match graph::local(&self.world, id, p) {
+            Some(web) => body.child(div().flex_none().h(rems(20.)).child(self.web(web, open_dot(), p, cx))),
+            None => body.child(div().px_2().flex().gap_1().text_color(p.muted).child(icon(IconName::Network, p.muted)).child("No links yet")),
+        };
         let residents = self.world.residents(id);
         if !residents.is_empty() {
             body = body.child(caption("People here", p));
@@ -155,7 +170,8 @@ impl Ned {
     }
 
     fn links_project(&self, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
-        let body = body.child(graph::whole(&self.world, &self.layout, self.current(), p));
+        let web = graph::whole(&self.world, &self.layout, self.current(), p);
+        let body = body.child(div().flex_none().h(rems(34.)).child(self.web(web, open_dot(), p, cx)));
         self.check_rows(body, self.world.checks.iter().take(100).cloned().collect(), p, cx)
     }
 

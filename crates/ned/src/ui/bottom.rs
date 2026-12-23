@@ -20,7 +20,7 @@ impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut tabs = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
         for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::GitGraph, "Git graph"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
-            tabs = tabs.child(super::panel_tab(label, label, self.bottom == tab, p).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
+            tabs = tabs.child(super::bottom_hint(super::panel_tab(label, label, self.bottom == tab, p), tab).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
         let tabs = tabs.bg(p.panel).child(div().flex_1().h_full().border_b_1().border_color(p.border));
         let body = match self.bottom {

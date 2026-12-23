@@ -118,7 +118,9 @@ impl Ned {
             .border_b_1()
             .border_color(p.border)
             .children([("World", false), ("Files", true)].into_iter().map(|(label, files)| {
-                chip(label, self.show_files == files, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                let tab = chip(label, self.show_files == files, p).child(label);
+                let tab = if files { super::hint_key(tab, "Every file", crate::ShowFiles) } else { super::hint_key(tab, "Notes by kind", crate::ShowWorld) };
+                tab.on_click(cx.listener(move |this, _, _, cx| {
                     this.show_files = files;
                     this.filter_menu = false;
                     cx.notify();
@@ -139,11 +141,11 @@ impl Ned {
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
         }
-        head.child(div().flex_1()).child(icon_button("new-menu", IconName::Plus, self.new_menu, p).on_click(cx.listener(|this, _, _, cx| {
+        head.child(div().flex_1()).child(super::hint_key(icon_button("new-menu", IconName::Plus, self.new_menu, p), "New from template", crate::NewNote).on_click(cx.listener(|this, _, _, cx| {
             this.new_menu = !this.new_menu;
             this.filter_menu = false;
             cx.notify();
-        }))).child(icon_button("filter-menu", IconName::ListFilter, self.filter_menu, p).on_click(cx.listener(|this, _, _, cx| {
+        }))).child(super::hint(icon_button("filter-menu", IconName::ListFilter, self.filter_menu, p), "Group and filter").on_click(cx.listener(|this, _, _, cx| {
             this.filter_menu = !this.filter_menu;
             cx.notify();
         })))
@@ -270,13 +272,12 @@ impl Ned {
             &Item::Note(id) => self.note_item(i, id, p, cx),
             Item::Heading(id, level, text) => {
                 let id = *id;
-                row(("item", i), p)
-                    .pl(px(22. + f32::from(*level) * 8.))
+                Self::level(i, 1 + usize::from(*level).max(1), p)
                     .child(icon(IconName::Hash, p.muted))
                     .child(div().text_color(p.muted).child(text.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
             }
-            Item::Caption(text) => row(("item", i), p).pl_8().child(caption(text.clone(), p).p_0()),
+            Item::Caption(text) => Self::level(i, 2, p).child(caption(text.clone(), p).p_0()),
             Item::Section { name, open, count, colour } => {
                 let key = name.to_string();
                 row(("item", i), p)
@@ -295,8 +296,7 @@ impl Ned {
             Item::Link(to, label) => {
                 let to = *to;
                 let other = self.world.note(to);
-                row(("item", i), p)
-                    .pl_10()
+                Self::level(i, 2, p)
                     .child(icon(kind_icon(other.kind), p.muted))
                     .child(other.title.clone())
                     .when(label != "link" && label != "named", |d| d.child(div().text_sm().text_color(p.muted).child(label.clone())))
@@ -307,8 +307,7 @@ impl Ned {
             &Item::Event(n) => {
                 let event = &self.world.events[n];
                 let note = event.note;
-                row(("item", i), p)
-                    .pl_7()
+                Self::level(i, 1, p)
                     .child(div().flex_none().text_sm().text_color(p.muted).child(event.date.clone()))
                     .child(event.text.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -319,17 +318,23 @@ impl Ned {
         }
     }
 
+    /// A row at this depth in the tree, with a guide line for each level above.
+    fn level(i: usize, depth: usize, p: Palette) -> Stateful<Div> {
+        row(("item", i), p)
+            .pl(rems((8. + depth as f32 * 12.) / 14.))
+            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
+    }
+
     fn note_item(&self, i: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let note = self.world.note(id);
         let expanded = self.expanded.contains(&note.path);
         let path = note.path.clone();
         let menu_for = (!note.generated && self.world.view.is_full_canon()).then(|| note.path.clone());
-        row(("item", i), p)
+        Self::level(i, 1, p)
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.row_menu = menu_for.clone().map(|path| (path, event.position));
                 cx.notify();
             }))
-            .pl_3()
             .when(self.current() == Some(id), |d| d.bg(p.active))
             .child(
                 div()

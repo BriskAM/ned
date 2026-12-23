@@ -9,6 +9,7 @@ mod left;
 pub mod map;
 mod lanes;
 mod pickers;
+pub mod web;
 pub mod popup;
 mod scenes;
 mod right;
@@ -132,8 +133,27 @@ pub fn popover(p: Palette) -> Div {
 }
 
 /// Gives a button its hint.
-pub fn hint(button: Stateful<Div>, text: &'static str) -> Stateful<Div> {
-    button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx))
+pub fn hint(button: Stateful<Div>, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx))
+}
+
+/// A hint that also shows the keys for the same thing, as Zed's do.
+pub fn hint_key(button: Stateful<Div>, text: impl Into<SharedString>, action: impl Action) -> Stateful<Div> {
+    let text = text.into();
+    button.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).action(&action, None).build(window, cx))
+}
+
+/// The hint of one tab of the bottom panel.
+pub fn bottom_hint(button: Stateful<Div>, tab: BottomTab) -> Stateful<Div> {
+    match tab {
+        BottomTab::Terminal => hint_key(button, "Terminal", crate::ShowTerminal),
+        BottomTab::Timeline => hint_key(button, "Timeline", crate::ShowTimeline),
+        BottomTab::GitGraph => hint_key(button, "Git graph", crate::ShowGitGraph),
+        BottomTab::Scenes => hint_key(button, "Scenes", crate::ShowScenes),
+        BottomTab::Travel => hint_key(button, "Travel times", crate::ShowTravel),
+        BottomTab::Assets => hint_key(button, "Assets", crate::ShowAssets),
+    }
 }
 
 /// One choice in a menu, with a tick when it is on.
@@ -170,14 +190,14 @@ impl Ned {
                 .pr_2()
                 .text_sm()
                 .child(
-                    chip("title-project", self.view_menu == Some(ViewMenu::Project), p)
+                    hint_key(chip("title-project", self.view_menu == Some(ViewMenu::Project), p), "Projects and worktrees", crate::PickProject)
                         .text_color(if self.view_menu == Some(ViewMenu::Project) { p.accent } else { p.text })
                         .child(world)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Project, window, cx))),
                 )
                 .child(
-                    chip("title-branch", self.view_menu == Some(ViewMenu::Branch), p)
+                    hint_key(chip("title-branch", self.view_menu == Some(ViewMenu::Branch), p), "Branches", crate::PickBranch)
                         .when(self.view_menu == Some(ViewMenu::Branch), |d| d.text_color(p.accent))
                         .child(icon(IconName::GitBranch, p.muted))
                         .child(self.git.status.branch.clone())
@@ -187,11 +207,11 @@ impl Ned {
                 .child(self.view_switch(p, cx))
                 .child(div().flex_1())
                 .child(
-                    hint(icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p), "Theme")
+                    hint_key(icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p), "Theme", crate::PickTheme)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Theme, window, cx))),
                 )
-                .child(hint(icon_button("title-search", IconName::Search, false, p), "Search  ⌘K").on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
+                .child(hint_key(icon_button("title-search", IconName::Search, false, p), "Search", crate::Search).on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
         )
     }
 
@@ -206,7 +226,7 @@ impl Ned {
             (ViewMenu::AsOf, as_of, view.as_of.is_some(), IconName::BookOpen),
         ] {
             row = row.child(
-                chip(("view", menu as usize), self.view_menu == Some(menu), p)
+                hint(chip(("view", menu as usize), self.view_menu == Some(menu), p), if menu == ViewMenu::Timeline { "Which timeline to read" } else { "Read only up to a chapter" })
                     .when(changed, |d| d.text_color(p.yellow))
                     .child(icon(name, if changed { p.yellow } else { p.muted }))
                     .child(label)
@@ -291,17 +311,17 @@ impl Ned {
 
     fn status_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let filters = [
-            (None, IconName::Folders),
-            (Some(Kind::Person), IconName::User),
-            (Some(Kind::Place), IconName::MapPin),
-            (Some(Kind::Object), IconName::Package),
-            (Some(Kind::Plan), IconName::Waypoints),
-            (Some(Kind::Event), IconName::Calendar),
+            (None, IconName::Folders, "All notes"),
+            (Some(Kind::Person), IconName::User, "Characters only"),
+            (Some(Kind::Place), IconName::MapPin, "Places only"),
+            (Some(Kind::Object), IconName::Package, "Objects only"),
+            (Some(Kind::Plan), IconName::Waypoints, "Arcs and plans only"),
+            (Some(Kind::Event), IconName::Calendar, "Events only"),
         ];
         let mut bar = div().flex().flex_none().items_center().gap_1().h(rems(HEAD)).px_2().bg(p.bar).border_t_1().border_color(p.border).text_sm();
-        for (i, (kind, name)) in filters.into_iter().enumerate() {
+        for (i, (kind, name, what)) in filters.into_iter().enumerate() {
             let on = self.show_left && !self.show_files && self.filter == kind;
-            bar = bar.child(status_button(("filter", i), name, on, p).on_click(cx.listener(move |this, _, _, cx| {
+            bar = bar.child(hint(status_button(("filter", i), name, on, p), what).on_click(cx.listener(move |this, _, _, cx| {
                 this.show_left = !(this.show_left && this.filter == kind && !this.show_files);
                 this.show_files = false;
                 this.filter = kind;
@@ -312,7 +332,7 @@ impl Ned {
         let notice = self.notice.clone().map(|n| div().pl_3().text_color(p.text).child(n));
         bar = bar.children(notice);
         bar = bar.child(div().flex_1()).child(
-            chip("problems", false, p)
+            hint(chip("problems", false, p), "Show the checks")
                 .child(icon(IconName::TriangleAlert, if problems > 0 { p.yellow } else { p.muted }))
                 .child(format!("{} notes · {problems} checks", self.world.notes.len()))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -338,7 +358,7 @@ impl Ned {
         }
         for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::GitGraph, IconName::GitGraph), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
             let on = self.show_bottom && self.bottom == tab;
-            bar = bar.child(status_button(("bottom", tab as usize), name, on, p).on_click(cx.listener(move |this, _, window, cx| {
+            bar = bar.child(bottom_hint(status_button(("bottom", tab as usize), name, on, p), tab).on_click(cx.listener(move |this, _, window, cx| {
                 if this.show_bottom && this.bottom == tab {
                     window.dispatch_action(Box::new(ToggleBottom), cx);
                 } else {
@@ -346,8 +366,8 @@ impl Ned {
                 }
             })));
         }
-        bar.child(status_button("toggle-left", IconName::PanelLeft, false, p).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
-            .child(status_button("toggle-right", IconName::PanelRight, false, p).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
+        bar.child(hint_key(status_button("toggle-left", IconName::PanelLeft, false, p), "Left panel", ToggleLeft).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
+            .child(hint_key(status_button("toggle-right", IconName::PanelRight, false, p), "Right panel", ToggleRight).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
     }
 
     fn search_overlay(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {

@@ -122,7 +122,7 @@ impl Ned {
 
         let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_sm();
         let arrow = |name: &'static str, glyph, back: bool, can: bool, cx: &mut Context<Self>| {
-            super::hint(icon_button((name, index), glyph, false, p), if back { "Back  ⌘[" } else { "Forward  ⌘]" })
+            if back { super::hint_key(icon_button((name, index), glyph, false, p), "Back", crate::Back) } else { super::hint_key(icon_button((name, index), glyph, false, p), "Forward", crate::Forward) }
                 .when(!can, |d| d.opacity(0.4))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.focused = index;
@@ -342,7 +342,7 @@ impl Ned {
         if !note.generated {
             let path = note.path.clone();
             if !self.source.contains(&path) {
-                bar = bar.child(icon_button(("fold-all", pane), IconName::ChevronsDownUp, self.folds.get(&path).is_some_and(|f| !f.is_empty()), p).on_click(cx.listener(move |this, _, _, cx| {
+                bar = bar.child(super::hint(icon_button(("fold-all", pane), IconName::ChevronsDownUp, self.folds.get(&path).is_some_and(|f| !f.is_empty()), p), "Fold or open every heading").on_click(cx.listener(move |this, _, _, cx| {
                     let text = this.world.find_path(&path).map(|id| this.world.linked_markdown(id)).unwrap_or_default();
                     this.toggle_all_folds(&path, &text, cx);
                 })));
@@ -352,7 +352,7 @@ impl Ned {
         if self.world.map(id).is_some() {
             let shown = self.shows_map(id);
             let path = note.path.clone();
-            bar = bar.child(icon_button(("show-map", pane), IconName::Map, shown, p).on_click(cx.listener(move |this, _, _, cx| {
+            bar = bar.child(super::hint(icon_button(("show-map", pane), IconName::Map, shown, p), "Map or text").on_click(cx.listener(move |this, _, _, cx| {
                 if !this.map_flipped.remove(&path) {
                     this.map_flipped.insert(path.clone());
                 }
@@ -371,7 +371,7 @@ impl Ned {
         }
         let path = note.path.clone();
         let noting = self.noting.as_ref() == Some(&path);
-        bar = bar.child(icon_button(("add-note", pane), IconName::NotebookPen, noting, p).on_click(cx.listener(move |this, _, window, cx| {
+        bar = bar.child(super::hint(icon_button(("add-note", pane), IconName::NotebookPen, noting, p), "Add a note about this file").on_click(cx.listener(move |this, _, window, cx| {
             this.noting = (this.noting.as_ref() != Some(&path)).then(|| path.clone());
             if this.noting.is_some() {
                 this.note_input.update(cx, |input, cx| input.focus(window, cx));
@@ -379,7 +379,7 @@ impl Ned {
             cx.notify();
         })));
         let open = self.tag_menu == Some(id) && self.focused == pane;
-        bar = bar.child(icon_button(("add-tag", pane), IconName::Tag, open, p).on_click(cx.listener(move |this, _, _, cx| {
+        bar = bar.child(super::hint(icon_button(("add-tag", pane), IconName::Tag, open, p), "Tags").on_click(cx.listener(move |this, _, _, cx| {
             this.tag_menu = if this.tag_menu == Some(id) { None } else { Some(id) };
             cx.notify();
         })));
@@ -412,7 +412,7 @@ impl Ned {
     /// Switches a Markdown file between its reading view and its source.
     fn source_button(&self, pane: usize, path: &std::path::Path, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let path = path.to_path_buf();
-        icon_button(("source", pane), IconName::Code, self.source.contains(&path), p).on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&path, cx)))
+        super::hint_key(icon_button(("source", pane), IconName::Code, self.source.contains(&path), p), "Markdown source", crate::ToggleSource).on_click(cx.listener(move |this, _, _, cx| this.toggle_source(&path, cx)))
     }
 
     /// The people of a place, as one line of names.

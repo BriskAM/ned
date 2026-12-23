@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -146,6 +146,11 @@ pub struct Ned {
     pub picker: Entity<InputState>,
     pub commit_message: Entity<InputState>,
     pub git: GitData,
+    /// How each graph is zoomed and pulled about, and where it is drawn.
+    pub webs: std::collections::HashMap<String, crate::ui::web::WebView>,
+    pub web_bounds: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, Bounds<Pixels>>>>,
+    /// A map shows as a graph of its places.
+    pub map_graph: bool,
     /// The commit that the graph shows the files of.
     pub picked_commit: Option<(String, Vec<String>)>,
     /// Why the last git button failed.
@@ -294,6 +299,9 @@ impl Ned {
             selected: 0,
             commit_message,
             git: GitData::default(),
+            webs: Default::default(),
+            web_bounds: Default::default(),
+            map_graph: false,
             picked_commit: None,
             git_note: None,
             pushing: false,
@@ -957,6 +965,20 @@ impl Ned {
         cx.notify();
     }
 
+    pub fn show_right_as(&mut self, mode: RightMode, cx: &mut Context<Self>) {
+        self.show_right = true;
+        self.right_mode = mode;
+        self.refresh_git(cx);
+        cx.notify();
+    }
+
+    pub fn show_tree(&mut self, files: bool, cx: &mut Context<Self>) {
+        self.show_left = true;
+        self.show_files = files;
+        self.filter_menu = false;
+        cx.notify();
+    }
+
     pub fn start_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_some() || std::env::var_os("NED_NO_TERMINAL").is_some() {
             return;
@@ -1201,6 +1223,23 @@ impl Ned {
             if let Some(path) = this.front_path() {
                 this.save(&path, false, cx);
             }
+        }))
+        .on_action(cx.listener(|this, _: &ShowTerminal, window, cx| this.set_bottom(BottomTab::Terminal, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowTimeline, window, cx| this.set_bottom(BottomTab::Timeline, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowGitGraph, window, cx| this.set_bottom(BottomTab::GitGraph, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowScenes, window, cx| this.set_bottom(BottomTab::Scenes, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowTravel, window, cx| this.set_bottom(BottomTab::Travel, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowAssets, window, cx| this.set_bottom(BottomTab::Assets, window, cx)))
+        .on_action(cx.listener(|this, _: &ShowLinks, _, cx| this.show_right_as(RightMode::Links, cx)))
+        .on_action(cx.listener(|this, _: &ShowChanges, _, cx| this.show_right_as(RightMode::Git, cx)))
+        .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.show_right_as(RightMode::History, cx)))
+        .on_action(cx.listener(|this, _: &ShowWorld, _, cx| this.show_tree(false, cx)))
+        .on_action(cx.listener(|this, _: &ShowFiles, _, cx| this.show_tree(true, cx)))
+        .on_action(cx.listener(|this, _: &PickProject, window, cx| this.pick(ViewMenu::Project, window, cx)))
+        .on_action(cx.listener(|this, _: &PickBranch, window, cx| this.pick(ViewMenu::Branch, window, cx)))
+        .on_action(cx.listener(|this, _: &NewNote, _, cx| {
+            this.show_tree(false, cx);
+            this.new_menu = true;
         }))
         .on_action(cx.listener(|this, _: &PickTheme, window, cx| this.pick(ViewMenu::Theme, window, cx)))
         .on_action(cx.listener(|this, _: &Checkpoint, _, cx| {
