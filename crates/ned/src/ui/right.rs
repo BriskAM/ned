@@ -1,6 +1,6 @@
 //! The right panel: Links or Git, for the focused file or the whole project.
 
-use super::{caption, chip, graph, icon, kind_icon, row};
+use super::{button, caption, chip, graph, icon, kind_icon, panel_tab, row};
 use crate::app::{Ned, RightMode, Scope};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -54,17 +54,18 @@ pub fn diff_text(text: &str, p: Palette) -> Div {
 
 impl Ned {
     pub(super) fn right(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut head = div().flex().flex_none().items_center().gap_0p5().h(rems(32./14.)).px_1p5().border_b_1().border_color(p.border).text_xs();
-        for (mode, label, name) in [(RightMode::Links, "Links", IconName::Network), (RightMode::Git, "Git", IconName::GitBranch)] {
-            head = head.child(chip(label, self.right_mode == mode, p).child(icon(name, p.muted)).child(label).on_click(cx.listener(move |this, _, _, cx| {
+        // Two equal tabs, then the scope on its own line.
+        let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_xs();
+        for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Git")] {
+            head = head.child(panel_tab(label, label, self.right_mode == mode, p).flex_1().on_click(cx.listener(move |this, _, _, cx| {
                 this.right_mode = mode;
                 this.refresh_git(cx);
                 cx.notify();
             })));
         }
-        head = head.child(div().flex_1());
-        for (scope, label) in [(Scope::File, "File"), (Scope::Project, "Project")] {
-            head = head.child(chip(label, self.scope == scope, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+        let mut scopes = div().flex().flex_none().items_center().gap_0p5().h(rems(super::HEAD)).px_1p5().text_xs().border_b_1().border_color(p.border);
+        for (scope, label) in [(Scope::File, "This file"), (Scope::Project, "Project")] {
+            scopes = scopes.child(chip(label, self.scope == scope, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.scope = scope;
                 cx.notify();
             })));
@@ -77,14 +78,14 @@ impl Ned {
             (RightMode::Git, Scope::File) => self.git_file(body, p, cx),
             (RightMode::Git, Scope::Project) => self.git_project(body, p, cx),
         };
-        div().size_full().flex().flex_col().bg(p.panel).child(head).child(body)
+        div().size_full().flex().flex_col().bg(p.panel).text_size(rems(13./14.)).child(head).child(scopes).child(body)
     }
 
     fn note_row(&self, key: (&'static str, usize), id: Id, detail: String, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let note = self.world.note(id);
         let detail = detail.replace('*', "");
         row(key, p)
-            .child(icon(kind_icon(note.kind), p.kind(note.kind)))
+            .child(icon(kind_icon(note.kind), p.muted))
             .child(note.title.clone())
             .child(div().flex_1())
             .child(div().text_xs().text_color(p.muted).child(detail))
@@ -220,16 +221,7 @@ impl Ned {
         }
         body = body
             .child(div().flex_none().mx_1().mt_2().border_1().border_color(p.border).rounded_sm().bg(p.editor).child(Input::new(&self.commit_message).appearance(false)))
-            .child(
-                chip("commit", true, p)
-                    .mx_1()
-                    .mt_1()
-                    .justify_center()
-                    .h(rems(26./14.))
-                    .child(icon(IconName::Check, p.green))
-                    .child("Commit all  ⌥⌘S")
-                    .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
-            )
+            .child(div().flex().flex_none().justify_end().px_1().pt_1().child(button("commit", p).child("Commit all  ⌥⌘S").on_click(cx.listener(|this, _, window, cx| this.commit(window, cx)))))
             .child(caption("History", p));
         for (i, commit) in self.git.log.iter().enumerate() {
             body = body.child(

@@ -459,8 +459,8 @@ impl Ned {
         let (path, dir, depth) = item.clone();
         let open = dir && self.open_dirs.contains(&path);
         let glyph = match (dir, open) {
-            (true, true) => IconName::ChevronDown,
-            (true, false) => IconName::ChevronRight,
+            (true, true) => IconName::FolderOpen,
+            (true, false) => IconName::Folder,
             _ => file_icon(&path),
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -472,6 +472,8 @@ impl Ned {
             }))
             .pl(rems((8. + depth as f32 * 12.) / 14.))
             .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.active))
+            // A guide line for each folder that this row is in.
+            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
             .child(icon(glyph, p.muted))
             .child(name)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {

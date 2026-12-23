@@ -40,10 +40,11 @@ pub(super) fn hours(value: f64) -> String {
 
 impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div().flex().flex_none().items_center().gap_0p5().h(rems(30./14.)).px_1p5().bg(p.panel).border_b_1().border_color(p.border).text_xs();
+        let mut tabs = div().flex().flex_none().h(rems(super::HEAD)).text_xs();
         for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
-            tabs = tabs.child(chip(label, self.bottom == tab, p).child(label).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
+            tabs = tabs.child(super::panel_tab(label, label, self.bottom == tab, p).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
+        let tabs = tabs.bg(p.panel).child(div().flex_1().h_full().border_b_1().border_color(p.border));
         let body = match self.bottom {
             BottomTab::Terminal => match &self.terminal {
                 Some(terminal) => div().size_full().pl_2().pt_1().child(terminal.clone()).into_any_element(),

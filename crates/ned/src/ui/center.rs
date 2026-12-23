@@ -97,7 +97,7 @@ impl Ned {
         let pane = &self.panes[index];
         let focused = self.focused == index;
 
-        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(32./14.)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).border_b_1().border_color(p.border);
+        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_xs();
         for (i, tab) in pane.tabs.iter().enumerate() {
             let (path, changed) = match tab {
                 Tab::Note(path) | Tab::Asset(path) | Tab::File(path) => (path, false),
@@ -113,19 +113,22 @@ impl Ned {
                     .id(("tab", index * 1000 + i))
                     .flex()
                     .flex_none()
+                    .group("tab")
+                    .h_full()
                     .items_center()
                     .gap_1p5()
-                    .px_3()
+                    .pl_3()
+                    .pr_1p5()
                     .border_r_1()
                     .border_color(p.border)
                     .cursor_pointer()
                     .text_color(if on { p.text } else { p.muted })
                     .when(on, |d| d.bg(p.editor))
-                    .when(on && focused, |d| d.border_t_1().border_color(p.accent))
-                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else if matches!(tab, Tab::File(_)) { IconName::File } else { kind_icon(kind) }, p.kind(kind)))
+                    .when(!on, |d| d.border_b_1())
+                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else if matches!(tab, Tab::File(_)) { IconName::File } else { kind_icon(kind) }, if on && focused { p.text } else { p.muted }))
                     .child(title)
                     .when(self.dirty(path), |d| d.child(div().size(rems(6./14.)).rounded_full().bg(p.yellow)))
-                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, window, cx| {
+                    .child(chip(("close", index * 1000 + i), false, p).px_0p5().when(!on, |d| d.invisible().group_hover("tab", |s| s.visible())).child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.ask_close_tab(index, i, window, cx);
                     })))
@@ -138,10 +141,13 @@ impl Ned {
             );
         }
 
+        // The line under the tabs runs on to the edge of the pane.
+        tabs = tabs.child(div().flex_1().h_full().border_b_1().border_color(p.border));
+
         let crumb = pane.tab().map(|tab| {
             let (Tab::Note(path) | Tab::Asset(path) | Tab::File(path) | Tab::Diff { path, .. }) = tab;
             let relative: PathBuf = path.strip_prefix(&self.world.root).unwrap_or(path).into();
-            let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("  ›  ");
+            let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("/");
             if self.world.find_path(path).is_some_and(|id| self.world.note(id).generated) {
                 text = "From a travel table".into();
             }
@@ -155,10 +161,7 @@ impl Ned {
             None => div().size_full().flex().items_center().justify_center().text_color(p.muted).child("⌘K to search the world").into_any_element(),
             Some(Tab::Diff { text, path, rev }) => {
                 let (path, rev) = (path.clone(), rev.clone());
-                let restore = chip(("restore", index), false, p)
-                    .flex_none()
-                    .border_1()
-                    .border_color(p.border)
+                let restore = super::button(("restore", index), p)
                     .child("Restore this version")
                     .on_click(cx.listener(move |this, _, window, cx| this.restore_file(rev.clone(), path.clone(), window, cx)));
                 div()
@@ -198,7 +201,7 @@ impl Ned {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(rems(28./14.))
+                    .h(rems(super::HEAD))
                     .pl_3()
                     .pr_1p5()
                     .text_xs()

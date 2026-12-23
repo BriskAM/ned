@@ -110,8 +110,8 @@ impl Ned {
             .flex_none()
             .items_center()
             .gap_1p5()
-            .h(rems(30./14.))
-            .pl_3()
+            .h(rems(super::HEAD))
+            .pl_1p5()
             .pr_1p5()
             .text_xs()
             .text_color(p.muted)
@@ -232,6 +232,7 @@ impl Ned {
             .flex()
             .flex_col()
             .bg(p.panel)
+            .text_size(rems(13./14.))
             .child(self.tree_head(p, cx))
             .children(self.naming.as_ref().map(|template| {
                 div()
@@ -246,7 +247,7 @@ impl Ned {
                     }))
                     .child(Input::new(&self.name_input).appearance(false))
             }))
-            .child(div().flex_1().min_h_0().p_1().child(list))
+            .child(div().flex_1().min_h_0().py_1().child(list))
             .when(self.filter_menu, |d| d.child(self.filter_menu(p, cx)))
             .when(self.new_menu, |d| d.child(self.new_menu(p, cx)))
     }
@@ -255,8 +256,8 @@ impl Ned {
         match item {
             &Item::Group { kind, open, count } => row(("item", i), p)
                 .child(icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
-                .child(icon(kind_icon(kind), p.kind(kind)))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(kind.title()))
+                .child(icon(kind_icon(kind), p.muted))
+                .child(div().child(kind.title()))
                 .child(div().flex_1())
                 .child(div().text_xs().text_color(p.muted).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -280,7 +281,7 @@ impl Ned {
                 row(("item", i), p)
                     .child(icon(if *open { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
                     .when_some(colour.as_ref(), |d, c| d.child(div().flex_none().size(rems(8./14.)).rounded_full().bg(p.named(c))))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                    .child(div().child(name.clone()))
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(p.muted).child(count.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -295,7 +296,7 @@ impl Ned {
                 let other = self.world.note(to);
                 row(("item", i), p)
                     .pl_10()
-                    .child(icon(kind_icon(other.kind), p.kind(other.kind)))
+                    .child(icon(kind_icon(other.kind), p.muted))
                     .child(other.title.clone())
                     .when(label != "link" && label != "named", |d| d.child(div().text_xs().text_color(p.muted).child(label.clone())))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {

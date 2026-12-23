@@ -111,8 +111,21 @@ fn load() -> Vec<Def> {
     all
 }
 
+/// The fonts that Zed uses, both under the Open Font License (see `fonts/`).
+const FONTS: [&[u8]; 8] = [
+    include_bytes!("../fonts/IBMPlexSans-Regular.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-Italic.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-SemiBold.ttf"),
+    include_bytes!("../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
+    include_bytes!("../fonts/Lilex-Regular.ttf"),
+    include_bytes!("../fonts/Lilex-Italic.ttf"),
+    include_bytes!("../fonts/Lilex-Bold.ttf"),
+    include_bytes!("../fonts/Lilex-BoldItalic.ttf"),
+];
+
 /// Reads the themes and the saved choice. Call once, before `apply`.
 pub fn init(cx: &mut App) {
+    let _ = cx.text_system().add_fonts(FONTS.iter().map(|&font| font.into()).collect());
     let all = load();
     let choice = std::env::var("NED_THEME").ok().or_else(crate::settings::theme).unwrap_or_else(|| FOLLOWING[0].0.to_string());
     let palette = palette_of(&all[0]);
@@ -224,7 +237,9 @@ pub fn apply(cx: &mut App) {
     code.style.editor_active_line = Some(p.hover.opacity(0.5));
     // `update` also rebuilds the text view styles that come from these colours.
     Theme::update(cx, |theme| {
-        theme.font_size = px(14. * scale());
+        theme.font_family = "IBM Plex Sans".into();
+        theme.mono_font_family = "Lilex".into();
+        theme.font_size = px(13. * scale());
         theme.mono_font_size = px(13. * scale());
         theme.colors.background = p.editor;
         theme.colors.foreground = p.text;

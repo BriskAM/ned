@@ -41,7 +41,33 @@ pub fn kind_icon(kind: Kind) -> IconName {
     }
 }
 
-/// A compact list row, 24 px high.
+/// The height of every header row, so that they line up across the window.
+pub const HEAD: f32 = 30. / 14.;
+
+/// A text button with a thin border.
+pub fn button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
+    chip(id, false, p).h(rems(22./14.)).justify_center().border_1().border_color(p.border).text_xs().text_color(p.text)
+}
+
+/// One of the equal tabs at the head of a panel. The open one has no line under it.
+pub fn panel_tab(id: impl Into<ElementId>, label: &'static str, on: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .px_3()
+        .border_r_1()
+        .border_color(p.border)
+        .cursor_pointer()
+        .text_color(if on { p.text } else { p.muted })
+        .when(on, |d| d.bg(p.editor))
+        .when(!on, |d| d.border_b_1().hover(move |s| s.text_color(p.text)))
+        .child(label)
+}
+
+/// A compact list row, 22 px high.
 pub fn row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
     div()
         .id(id)
@@ -49,9 +75,9 @@ pub fn row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_1p5()
-        .h(rems(24./14.))
+        .relative()
+        .h(rems(22./14.))
         .px_2()
-        .rounded_sm()
         .overflow_hidden()
         .whitespace_nowrap()
         .cursor_pointer()
@@ -84,6 +110,11 @@ pub fn icon_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palett
         .child(icon(name, if on { p.text } else { p.muted }))
 }
 
+/// An icon in the status bar.
+fn status_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palette) -> Stateful<Div> {
+    icon_button(id, name, false, p).when(on, |d| d.child(div().absolute().child(icon(name, p.accent)))).relative()
+}
+
 /// A floating list of choices. The caller places it.
 pub fn menu(p: Palette) -> Div {
     div().absolute().w(rems(200./14.)).flex().flex_col().p_1().bg(p.panel).border_1().border_color(p.border).rounded_md().shadow_lg().text_xs().occlude()
@@ -91,7 +122,7 @@ pub fn menu(p: Palette) -> Div {
 
 /// One choice in a menu, with a tick when it is on.
 pub fn menu_row(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
-    row(id, p).h(rems(22./14.)).child(div().flex().flex_none().w(rems(12./14.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
+    row(id, p).rounded_sm().child(div().flex().flex_none().w(rems(12./14.)).when(on, |d| d.child(icon(IconName::Check, p.text))))
 }
 
 /// A toggle in a bar.
@@ -119,10 +150,10 @@ impl Ned {
                 .flex()
                 .flex_1()
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .pr_2()
-                .text_sm()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(world))
+                .text_xs()
+                .child(div().pr_1().child(world))
                 .child(
                     div()
                         .flex()
@@ -135,18 +166,11 @@ impl Ned {
                 .child(self.view_switch(p, cx))
                 .child(div().flex_1())
                 .child(
-                    chip("title-theme", self.view_menu == Some(ViewMenu::Theme), p)
-                        .child(icon(IconName::Palette, p.muted))
-                        .child("Theme")
+                    icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, _, cx| this.pick_theme(cx))),
                 )
-                .child(
-                    chip("title-search", false, p)
-                        .child(icon(IconName::Search, p.muted))
-                        .child("Search  ⌘K")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx))),
-                ),
+                .child(icon_button("title-search", IconName::Search, false, p).on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
         )
     }
 
@@ -272,10 +296,10 @@ impl Ned {
             (Some(Kind::Plan), IconName::Waypoints),
             (Some(Kind::Event), IconName::Calendar),
         ];
-        let mut bar = div().flex().flex_none().items_center().gap_0p5().h(rems(28./14.)).px_1p5().bg(p.bar).border_t_1().border_color(p.border).text_xs();
+        let mut bar = div().flex().flex_none().items_center().gap_1().h(rems(HEAD)).px_2().bg(p.bar).border_t_1().border_color(p.border).text_xs();
         for (i, (kind, name)) in filters.into_iter().enumerate() {
             let on = self.show_left && !self.show_files && self.filter == kind;
-            bar = bar.child(chip(("filter", i), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, _, cx| {
+            bar = bar.child(status_button(("filter", i), name, on, p).on_click(cx.listener(move |this, _, _, cx| {
                 this.show_left = !(this.show_left && this.filter == kind && !this.show_files);
                 this.show_files = false;
                 this.filter = kind;
@@ -312,7 +336,7 @@ impl Ned {
         }
         for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
             let on = self.show_bottom && self.bottom == tab;
-            bar = bar.child(chip(("bottom", tab as usize), on, p).child(icon(name, if on { p.text } else { p.muted })).on_click(cx.listener(move |this, _, window, cx| {
+            bar = bar.child(status_button(("bottom", tab as usize), name, on, p).on_click(cx.listener(move |this, _, window, cx| {
                 if this.show_bottom && this.bottom == tab {
                     window.dispatch_action(Box::new(ToggleBottom), cx);
                 } else {
@@ -320,8 +344,8 @@ impl Ned {
                 }
             })));
         }
-        bar.child(chip("toggle-left", false, p).child(icon(IconName::PanelLeft, p.muted)).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
-            .child(chip("toggle-right", false, p).child(icon(IconName::PanelRight, p.muted)).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
+        bar.child(status_button("toggle-left", IconName::PanelLeft, false, p).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
+            .child(status_button("toggle-right", IconName::PanelRight, false, p).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
     }
 
     fn search_overlay(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -364,7 +388,7 @@ impl Ned {
                 row(("result", i), p)
                     .h(rems(28./14.))
                     .when(i == self.selected, |d| d.bg(p.active))
-                    .child(icon(kind_icon(note.kind), p.kind(note.kind)))
+                    .child(icon(kind_icon(note.kind), p.muted))
                     .child(note.title.clone())
                     .child(tag_dots(&self.world, id, p))
                     .children(line.map(|l| div().min_w_0().overflow_hidden().text_xs().text_color(p.muted).child(l)))

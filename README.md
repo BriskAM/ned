@@ -74,4 +74,6 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 
 Apache-2.0. See `LICENSE`.
 
+The fonts are IBM Plex Sans and Lilex, under the Open Font License (`crates/ned/fonts/`). The look follows Zed; the code is ned's own.
+
 The macOS Classic theme is by huacnlee, from the themes of [gpui-component](https://github.com/longbridge/gpui-component) (Apache-2.0). The Dracula theme uses the colours of the public Dracula palette.
