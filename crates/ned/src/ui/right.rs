@@ -138,7 +138,7 @@ impl Ned {
         };
         let mut body = match graph::local(&self.world, id, p) {
             Some(web) => body.child(div().flex_none().h(rems(20.)).child(self.web(web, open_dot(), p, cx))),
-            None => body.child(div().px_2().flex().gap_1().text_color(p.muted).child(icon(IconName::Network, p.muted)).child("No links yet")),
+            None => body.child(div().px_2().py_1().flex().items_center().gap_1p5().text_color(p.muted).child(icon(IconName::Network, p.muted)).child("No links yet")),
         };
         let residents = self.world.residents(id);
         if !residents.is_empty() {
@@ -203,6 +203,7 @@ impl Ned {
             let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone()).or_else(|| Some(self.world.root.join(path)).filter(|p| p.is_file()));
             let color = if code.contains('?') || code.contains('A') { p.green } else if code.contains('D') { p.red } else { p.yellow };
             let name = path.rsplit('/').next().unwrap_or(path).to_string();
+            let folder = path.rsplit_once('/').map_or("", |f| f.0).to_string();
             let staged = status.staged.contains(path);
             // Partly staged files have both letters.
             let part = !staged && code.len() == 2 && code != "??";
@@ -226,7 +227,8 @@ impl Ned {
             body = body.child(
                 row(("change", i), p)
                     .child(div().w(rems(18./14.)).text_color(color).child(code.replace("??", "U")))
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_none().max_w(relative(0.7)).truncate().child(name))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.muted).child(folder))
                     .child(super::hint(tick, if staged { "Unstage" } else { "Stage" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &found {

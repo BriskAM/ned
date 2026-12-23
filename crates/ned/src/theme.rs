@@ -275,6 +275,10 @@ pub fn apply(cx: &mut App) {
         theme.colors.table_head_foreground = p.muted;
         theme.colors.table_row_border = p.border;
         theme.colors.table_hover = p.hover;
+        theme.colors.switch = p.muted.opacity(0.4);
+        theme.colors.switch_thumb = gpui_kit::white();
+        theme.tokens.switch = theme.colors.switch.into();
+        theme.tokens.switch_thumb = theme.colors.switch_thumb.into();
         theme.highlight_theme = Arc::new(code);
     });
 }
