@@ -160,7 +160,7 @@ impl Ned {
     }
 
     fn git_error(&self, body: Stateful<Div>, p: Palette) -> Stateful<Div> {
-        match &self.git.error {
+        match self.git_note.as_ref().or(self.git.error.as_ref()) {
             Some(error) => body.child(div().px_2().py_1().text_xs().text_color(p.red).child(error.clone())),
             None => body,
         }
@@ -186,10 +186,31 @@ impl Ned {
             let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone()).or_else(|| Some(self.world.root.join(path)).filter(|p| p.is_file()));
             let color = if code.contains('?') || code.contains('A') { p.green } else if code.contains('D') { p.red } else { p.yellow };
             let name = path.rsplit('/').next().unwrap_or(path).to_string();
+            let staged = status.staged.contains(path);
+            // Partly staged files have both letters.
+            let part = !staged && code.len() == 2 && code != "??";
+            let target = path.clone();
+            let tick = div()
+                .id(("stage", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(rems(14./14.))
+                .rounded_xs()
+                .border_1()
+                .border_color(if staged { p.accent } else { p.border })
+                .when(staged, |d| d.child(icon(IconName::Check, p.accent)))
+                .when(part, |d| d.child(icon(IconName::Minus, p.muted)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.stage(&target, !staged, cx);
+                }));
             body = body.child(
                 row(("change", i), p)
                     .child(div().w(rems(18./14.)).text_color(color).child(code.replace("??", "U")))
-                    .child(name)
+                    .child(div().flex_1().min_w_0().overflow_hidden().child(name))
+                    .child(super::hint(tick, if staged { "Unstage" } else { "Stage" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &found {
                             this.open_diff(path.clone(), "HEAD".into(), cx);
@@ -203,21 +224,37 @@ impl Ned {
     /// The branch, the message box and the last commit, pinned to the bottom.
     fn commit_foot(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let last = self.git.log.first().map(|c| c.subject.clone()).unwrap_or_default();
+        let status = &self.git.status;
+        let commit = if status.staged.is_empty() { "Commit All  ⌥⌘S" } else { "Commit Staged  ⌥⌘S" };
+        let push = if self.pushing {
+            "Pushing…".to_string()
+        } else {
+            match status.ahead {
+                Some(0) | None => "Push".to_string(),
+                Some(n) => format!("Push ↑{n}"),
+            }
+        };
+        let mut branch = div().flex().items_center().gap_1().h(rems(super::HEAD)).px_2().text_xs()
+            .child(icon(IconName::GitBranch, p.muted))
+            .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(status.branch.clone()));
+        if !status.changes.is_empty() {
+            branch = branch.child(super::hint(button("stash", p), "Put the changes aside").child("Stash").on_click(cx.listener(|this, _, _, cx| this.stash(false, cx))));
+        }
+        if status.stashes > 0 {
+            branch = branch.child(super::hint(button("pop", p), "Bring back the last stash").child("Pop").on_click(cx.listener(|this, _, _, cx| this.stash(true, cx))));
+        }
+        branch = branch.child(super::hint(button("push", p), "Send the commits to the remote").child(push).on_click(cx.listener(|this, _, _, cx| this.push(cx))));
         div()
             .flex()
             .flex_none()
             .flex_col()
             .border_t_1()
             .border_color(p.border)
-            .child(
-                div().flex().items_center().gap_1().h(rems(super::HEAD)).px_2().text_xs()
-                    .child(icon(IconName::GitBranch, p.muted))
-                    .child(self.git.status.branch.clone()),
-            )
+            .child(branch)
             .child(
                 div().flex().flex_col().bg(p.editor).border_t_1().border_color(p.border)
                     .child(div().px_1().pt_1().min_h(rems(64./13.)).child(Input::new(&self.commit_message).appearance(false)))
-                    .child(div().flex().justify_end().px_1p5().pb_1p5().child(button("commit", p).child("Commit All  ⌥⌘S").on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
+                    .child(div().flex().justify_end().px_1p5().pb_1p5().child(button("commit", p).child(commit).on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
             )
             .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_xs().text_color(p.muted).overflow_hidden().whitespace_nowrap().child(last))
     }

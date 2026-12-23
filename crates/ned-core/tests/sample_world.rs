@@ -417,6 +417,46 @@ fn checkpoints_keep_and_restore_without_touching_the_branch() {
 }
 
 #[test]
+fn files_can_be_staged_stashed_and_pushed() {
+    use ned_core::git;
+
+    let base = std::env::temp_dir().join(format!("ned-stage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (dir, far) = (base.join("world"), base.join("far.git"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&far).unwrap();
+    let run = |args: &[&str]| git::run(&dir, args).unwrap();
+    git::run(&far, &["init", "-q", "--bare"]).unwrap();
+    run(&["init", "-q"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    run(&["remote", "add", "origin", &far.to_string_lossy()]);
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("One [1].md", "one");
+    write("Two.md", "two");
+
+    git::stage(&dir, "One [1].md", true).unwrap();
+    assert_eq!(git::status(&dir).unwrap().staged, ["One [1].md"]);
+    git::stage(&dir, "One [1].md", false).unwrap();
+    assert!(git::status(&dir).unwrap().staged.is_empty());
+    git::stage(&dir, "One [1].md", true).unwrap();
+    git::commit_staged(&dir, "one").unwrap();
+    let status = git::status(&dir).unwrap();
+    assert_eq!(status.changes, [("??".to_string(), "Two.md".to_string())]);
+    assert_eq!(status.ahead, None);
+
+    git::push(&dir).unwrap();
+    assert_eq!(git::status(&dir).unwrap().ahead, Some(0));
+    git::stash(&dir).unwrap();
+    assert_eq!(git::status(&dir).unwrap().stashes, 1);
+    assert!(!dir.join("Two.md").exists());
+    git::stash_pop(&dir).unwrap();
+    assert!(dir.join("Two.md").exists());
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
 fn a_week_can_start_again_each_year() {
     let dir = std::env::temp_dir().join(format!("ned-week-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

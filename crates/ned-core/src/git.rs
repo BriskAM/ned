@@ -26,6 +26,11 @@ pub struct Status {
     /// Status letters and path.
     pub changes: Vec<(String, String)>,
     pub branches: Vec<String>,
+    /// Changed paths that are wholly in the next commit.
+    pub staged: Vec<String>,
+    /// Commits that the upstream does not have. `None` when there is no upstream.
+    pub ahead: Option<usize>,
+    pub stashes: usize,
 }
 
 /// Puts an alternate away. Its files leave the folder and stay in git history,
@@ -65,13 +70,16 @@ fn archive_tag(name: &str) -> String {
 
 pub fn status(dir: &Path) -> Result<Status> {
     let branch = run(dir, &["branch", "--show-current"])?.trim().to_string();
-    let changes = run(dir, &["status", "--porcelain", "--untracked-files=all", "--", "."])?
-        .lines()
-        .filter(|l| l.len() > 3)
-        .map(|l| (l[..2].trim().to_string(), l[3..].trim_matches('"').to_string()))
-        .collect();
+    let text = run(dir, &["status", "--porcelain", "--untracked-files=all", "--", "."])?;
+    let lines = || text.lines().filter(|l| l.len() > 3);
+    let path = |l: &str| l[3..].trim_matches('"').to_string();
+    let changes = lines().map(|l| (l[..2].trim().to_string(), path(l))).collect();
+    // The first letter is what is staged, the second what is not.
+    let staged = lines().filter(|l| !l.starts_with([' ', '?']) && l.as_bytes()[1] == b' ').map(path).collect();
+    let ahead = run(dir, &["rev-list", "--count", "@{upstream}..HEAD"]).ok().and_then(|n| n.trim().parse().ok());
+    let stashes = run(dir, &["stash", "list"]).map_or(0, |s| s.lines().count());
     let branches = run(dir, &["branch", "--format=%(refname:short)"])?.lines().map(str::to_string).collect();
-    Ok(Status { branch, changes, branches })
+    Ok(Status { branch, changes, branches, staged, ahead, stashes })
 }
 
 /// Commits that touched `path`, or the whole folder when `path` is `None`.
@@ -105,6 +113,53 @@ pub fn commit_all(dir: &Path, message: &str) -> Result<()> {
     run(dir, &["add", "-A", "--", "."])?;
     run(dir, &["commit", "-m", message, "--", "."])?;
     Ok(())
+}
+
+/// Puts one changed file in the next commit, or takes it out. `path` is as
+/// `status` gives it, from the top of the repository.
+pub fn stage(dir: &Path, path: &str, on: bool) -> Result<()> {
+    // A rename reads `old -> new`, and both sides move together.
+    let paths: Vec<String> = path.split(" -> ").map(|p| format!(":(top,literal){}", p.trim_matches('"'))).collect();
+    let mut args = if on {
+        vec!["add", "-A", "--"]
+    } else if run(dir, &["rev-parse", "--verify", "HEAD"]).is_ok() {
+        vec!["restore", "--staged", "--"]
+    } else {
+        vec!["rm", "--cached", "-q", "--"]
+    };
+    args.extend(paths.iter().map(String::as_str));
+    run(dir, &args).map(drop)
+}
+
+/// Commits only what is staged.
+pub fn commit_staged(dir: &Path, message: &str) -> Result<()> {
+    let all = run(dir, &["diff", "--cached", "--name-only"])?;
+    let here = run(dir, &["diff", "--cached", "--name-only", "--relative"])?;
+    if all.lines().count() != here.lines().count() {
+        bail!("files outside this folder are staged too. Commit them in the terminal.");
+    }
+    run(dir, &["commit", "-m", message]).map(drop)
+}
+
+/// Sends the branch to its upstream, or to `origin` the first time. It never
+/// waits for a password, since no one could type it.
+pub fn push(dir: &Path) -> Result<()> {
+    let args: &[&str] = if run(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok() { &["push"] } else { &["push", "-u", "origin", "HEAD"] };
+    let out = Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).output()?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(())
+}
+
+/// Puts the changes in this folder aside, new files too.
+pub fn stash(dir: &Path) -> Result<()> {
+    run(dir, &["stash", "push", "--include-untracked", "--", "."]).map(drop)
+}
+
+/// Brings back the last changes that were put aside.
+pub fn stash_pop(dir: &Path) -> Result<()> {
+    run(dir, &["stash", "pop"]).map(drop)
 }
 
 /// Commits everything that changed. `false` when there was nothing to commit.

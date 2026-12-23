@@ -26,7 +26,7 @@ This is an early prototype.
 - Rename and delete with a right click. A rename repairs the links, and a delete goes to the Trash.
 - ⌘K searches the names of all files too, and ned opens your last folder.
 - Two zoom levels, one for the text and one for the rest of the window.
-- Pickers in the title bar for folders, worktrees and branches. A git panel with Changes and History.
+- Pickers in the title bar for folders, worktrees and branches. A git panel with Changes and History, staging, stash and push.
 - Themes: One, macOS Classic and Dracula, or one that follows the system. Put your own theme files in `~/Library/Application Support/ned/themes/`.
 
 ## Run it

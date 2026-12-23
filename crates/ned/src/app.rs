@@ -143,6 +143,9 @@ pub struct Ned {
     pub picker: Entity<InputState>,
     pub commit_message: Entity<InputState>,
     pub git: GitData,
+    /// Why the last git button failed.
+    pub git_note: Option<String>,
+    pub pushing: bool,
     pub travel_from: Option<PathBuf>,
     pub travel_to: Option<PathBuf>,
     pub month: Option<String>,
@@ -286,6 +289,8 @@ impl Ned {
             selected: 0,
             commit_message,
             git: GitData::default(),
+            git_note: None,
+            pushing: false,
             travel_from: None,
             travel_to: None,
             month: None,
@@ -893,11 +898,54 @@ impl Ned {
             self.checkpoint("Checkpoint", cx);
             return;
         }
-        match git::commit_all(&self.world.root, &message) {
-            Ok(()) => self.commit_message.update(cx, |input, cx| input.set_value("", window, cx)),
-            Err(error) => self.git.error = Some(error.to_string()),
+        // Staged files make the commit. With none staged, all changes do.
+        let commit = if self.git.status.staged.is_empty() { git::commit_all } else { git::commit_staged };
+        let result = commit(&self.world.root, &message);
+        if result.is_ok() {
+            self.commit_message.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.after_git(result, cx);
+    }
+
+    pub fn stage(&mut self, path: &str, on: bool, cx: &mut Context<Self>) {
+        let result = git::stage(&self.world.root, path, on);
+        self.after_git(result, cx);
+    }
+
+    /// Puts the changes aside, or brings the last ones back.
+    pub fn stash(&mut self, pop: bool, cx: &mut Context<Self>) {
+        if !self.unsaved().is_empty() {
+            self.git.error = Some("Save your files first.".into());
+            cx.notify();
+            return;
+        }
+        let root = &self.world.root;
+        let result = if pop { git::stash_pop(root) } else { git::snapshot(root).and_then(|_| git::stash(root)) };
+        self.after_git(result, cx);
+    }
+
+    pub fn push(&mut self, cx: &mut Context<Self>) {
+        if self.pushing {
+            return;
+        }
+        self.pushing = true;
+        let root = self.world.root.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { git::push(&root) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.pushing = false;
+                this.after_git(result, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Reads git again, and keeps the error on screen when there is one.
+    fn after_git(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+        self.git_note = result.err().map(|e| e.to_string());
         self.refresh_git(cx);
+        cx.notify();
     }
 
     pub fn start_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
