@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ned-core", "crates/ned-cli", "crates/ned"]
+members = ["crates/ned-core", "crates/ned"]
 
 [workspace.package]
 edition = "2024"

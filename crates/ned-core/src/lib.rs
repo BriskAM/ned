@@ -1,0 +1,281 @@
+//! The model behind ned. No GUI code lives here, so the app and the `ned`
+//! command give the same answers.
+
+pub mod git;
+pub mod md;
+pub mod names;
+pub mod time;
+pub mod travel;
+mod checks;
+
+pub use checks::Check;
+
+use anyhow::{Context as _, Result};
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+pub type Id = usize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    Chapter,
+    Person,
+    Place,
+    Object,
+    Lore,
+    Plan,
+    Event,
+    Map,
+    Reference,
+    Note,
+}
+
+impl Kind {
+    pub fn from_folder(folder: &str) -> Kind {
+        match folder.to_ascii_lowercase().as_str() {
+            "characters" | "people" | "cast" => Kind::Person,
+            "places" | "locations" => Kind::Place,
+            "objects" | "items" | "entities" => Kind::Object,
+            "lore" | "history" | "systems" | "societies" => Kind::Lore,
+            "plans" | "arcs" | "planning" | "threads" => Kind::Plan,
+            "events" | "timeline" => Kind::Event,
+            "maps" => Kind::Map,
+            "reference" => Kind::Reference,
+            "manuscript" | "drafts" | "chapters" => Kind::Chapter,
+            _ => Kind::Note,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Chapter => "Chapters",
+            Kind::Person => "Characters",
+            Kind::Place => "Places",
+            Kind::Object => "Objects",
+            Kind::Lore => "Lore",
+            Kind::Plan => "Arcs and plans",
+            Kind::Event => "Events",
+            Kind::Map => "Maps",
+            Kind::Reference => "Reference",
+            Kind::Note => "Notes",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Note {
+    pub id: Id,
+    pub path: PathBuf,
+    pub title: String,
+    pub kind: Kind,
+    pub text: String,
+    pub parsed: md::Parsed,
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edge {
+    pub to: Id,
+    /// Why the two notes are joined, such as `Home` or `link`.
+    pub label: String,
+}
+
+pub struct World {
+    /// The folder that was opened.
+    pub root: PathBuf,
+    pub notes: Vec<Note>,
+    by_name: HashMap<String, Id>,
+    out: Vec<Vec<Edge>>,
+    back: Vec<Vec<Edge>>,
+    /// Name mentions in each note.
+    pub mentions: Vec<Vec<names::Mention>>,
+}
+
+impl World {
+    pub fn open(root: &Path) -> Result<World> {
+        let root = root.canonicalize().with_context(|| format!("cannot open {}", root.display()))?;
+        let mut files = Vec::new();
+        collect(&root, &mut files)?;
+        files.sort();
+
+        let mut notes = Vec::new();
+        for path in files {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let title = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            if matches!(title.as_str(), "README" | "AGENTS" | "CLAUDE") {
+                continue;
+            }
+            // The nearest folder that says what kind of note this is.
+            let kind = path
+                .strip_prefix(&root)
+                .ok()
+                .and_then(Path::parent)
+                .into_iter()
+                .flat_map(|p| p.components().rev())
+                .map(|c| Kind::from_folder(&c.as_os_str().to_string_lossy()))
+                .find(|k| *k != Kind::Note)
+                .unwrap_or(Kind::Note);
+            let parsed = md::parse(&text);
+            let aliases = parsed
+                .fields
+                .iter()
+                .filter(|f| f.key.eq_ignore_ascii_case("Also known as") || f.key.eq_ignore_ascii_case("Aliases"))
+                .flat_map(|f| f.value.split(','))
+                .map(|a| a.trim().to_string())
+                .filter(|a| !a.is_empty())
+                .collect();
+            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases });
+        }
+
+        let by_name = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
+        let mut world = World { root, notes, by_name, out: Vec::new(), back: Vec::new(), mentions: Vec::new() };
+        world.link();
+        world.mentions = names::find_all(&world);
+        Ok(world)
+    }
+
+    fn link(&mut self) {
+        let mut out: Vec<Vec<Edge>> = vec![Vec::new(); self.notes.len()];
+        for note in &self.notes {
+            let fields: HashMap<usize, &str> = note.parsed.fields.iter().map(|f| (f.line, f.key.as_str())).collect();
+            for link in &note.parsed.links {
+                let Some(to) = self.find(&link.target) else {
+                    continue;
+                };
+                if to == note.id {
+                    continue;
+                }
+                let line = note.text[..link.range.start].matches('\n').count() + 1;
+                let label = fields.get(&line).map_or("link", |k| *k).to_string();
+                let edges = &mut out[note.id];
+                match edges.iter_mut().find(|e| e.to == to) {
+                    Some(e) if e.label == "link" => e.label = label,
+                    Some(_) => {}
+                    None => edges.push(Edge { to, label }),
+                }
+            }
+        }
+        let mut back: Vec<Vec<Edge>> = vec![Vec::new(); self.notes.len()];
+        for (from, edges) in out.iter().enumerate() {
+            for e in edges {
+                back[e.to].push(Edge { to: from, label: e.label.clone() });
+            }
+        }
+        self.out = out;
+        self.back = back;
+    }
+
+    pub fn note(&self, id: Id) -> &Note {
+        &self.notes[id]
+    }
+
+    /// Finds a note by title, `folder/title`, or another name.
+    pub fn find(&self, name: &str) -> Option<Id> {
+        let last = name.rsplit('/').next().unwrap_or(name).to_lowercase();
+        self.by_name.get(&last).copied().or_else(|| {
+            self.notes
+                .iter()
+                .find(|n| n.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+                .map(|n| n.id)
+        })
+    }
+
+    pub fn find_path(&self, path: &Path) -> Option<Id> {
+        self.notes.iter().find(|n| n.path == path).map(|n| n.id)
+    }
+
+    pub fn links_from(&self, id: Id) -> &[Edge] {
+        &self.out[id]
+    }
+
+    pub fn links_to(&self, id: Id) -> &[Edge] {
+        &self.back[id]
+    }
+
+    /// Every note joined to this one in either direction, once each.
+    pub fn neighbors(&self, id: Id) -> Vec<Edge> {
+        let mut all = self.out[id].clone();
+        for e in &self.back[id] {
+            if !all.iter().any(|a| a.to == e.to) {
+                all.push(e.clone());
+            }
+        }
+        all.sort_by(|a, b| (self.notes[a.to].kind, &self.notes[a.to].title).cmp(&(self.notes[b.to].kind, &self.notes[b.to].title)));
+        all
+    }
+
+    pub fn by_kind(&self) -> BTreeMap<Kind, Vec<Id>> {
+        let mut map: BTreeMap<Kind, Vec<Id>> = BTreeMap::new();
+        for n in &self.notes {
+            map.entry(n.kind).or_default().push(n.id);
+        }
+        map
+    }
+
+    /// Chapters whose text names this note.
+    pub fn seen_in(&self, id: Id) -> Vec<Id> {
+        self.notes
+            .iter()
+            .filter(|n| n.kind == Kind::Chapter)
+            .filter(|n| self.mentions[n.id].iter().any(|m| m.candidates.first() == Some(&id)))
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// The note text with wiki links and name mentions turned into `ned:` links.
+    pub fn linked_markdown(&self, id: Id) -> String {
+        let note = &self.notes[id];
+        let mut spans: Vec<(Range<usize>, String)> = note
+            .parsed
+            .links
+            .iter()
+            .map(|l| {
+                let url = match self.find(&l.target) {
+                    Some(to) => format!("ned:{to}"),
+                    None => "ned:missing".to_string(),
+                };
+                (l.range.clone(), format!("[{}]({url})", l.label))
+            })
+            .collect();
+        for m in &self.mentions[id] {
+            let Some(to) = m.candidates.first() else { continue };
+            if *to != id {
+                spans.push((m.range.clone(), format!("[{}](ned:{to})", &note.text[m.range.clone()])));
+            }
+        }
+        spans.sort_by_key(|s| s.0.start);
+        let mut out = String::with_capacity(note.text.len() * 2);
+        let mut at = 0;
+        for (range, replacement) in spans {
+            if range.start < at {
+                continue;
+            }
+            out.push_str(&note.text[at..range.start]);
+            out.push_str(&replacement);
+            at = range.end;
+        }
+        out.push_str(&note.text[at..]);
+        out
+    }
+}
+
+fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect(&entry.path(), out)?;
+        } else if kind.is_file() && name.ends_with(".md") {
+            out.push(entry.path());
+        }
+    }
+    Ok(())
+}
