@@ -63,7 +63,9 @@ impl Ned {
         // Two equal tabs, then the scope on its own line.
         let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
         for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Changes"), (RightMode::History, "History")] {
-            let tab = panel_tab(label, label, self.right_mode == mode, p).flex_1();
+            // The open tab is one with the panel under it. The others are darker.
+            let on = self.right_mode == mode;
+            let tab = panel_tab(label, label, on, p).flex_1().bg(if on { p.panel } else { p.editor });
             let tab = match mode {
                 RightMode::Links => super::hint_key(tab, "Links and graph", crate::ShowLinks),
                 RightMode::Git => super::hint_key(tab, "Git changes", crate::ShowChanges),
