@@ -13,6 +13,23 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Keep building the Markdown vault structure behind the app | building |
 | A `scripts/` folder in the vault for small scripts | done |
 | Save ideas in one file | done (this file) |
+| Tags on everything: events, scenes, sections of a note, map pins | open |
+| Search by tag (`#suspect` in Cmd K, `ned list --tag`) | done for notes |
+| Borrow what is interesting from Lorewright | ongoing, see below |
+
+## Taken from Lorewright as ideas (MIT, no code copied yet)
+
+| Idea | State |
+|---|---|
+| Rename a note; every link follows | building |
+| One `context` command: all facts of a note in one call, for an agent | building |
+| Cmd K shows the matching line of a text search | building |
+| Cmd K offers to make the note when nothing matches | open |
+| Claims: what is true, who lies, who believes it (good for a mystery) | open |
+| Family tree from parents and partners | open |
+| Ages on the timeline | open |
+| Undo log for every write that ned makes | open |
+| Typed queries, such as `person && tag:suspect && home:Pell` | open |
 
 ## Proposed by Claude, not yet asked for
 
