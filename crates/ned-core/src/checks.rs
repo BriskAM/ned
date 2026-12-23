@@ -28,7 +28,8 @@ impl World {
                     });
                 }
             }
-            if note.kind != Kind::Chapter && self.links_from(note.id).is_empty() && self.links_to(note.id).is_empty() {
+            // A table of rules, such as the tag colours, needs no links.
+            if !matches!(note.kind, Kind::Chapter | Kind::Reference) && self.links_from(note.id).is_empty() && self.links_to(note.id).is_empty() {
                 out.push(Check { title: "No links", detail: format!("{} has no links in or out.", note.title), note: note.id });
             }
             for edge in self.links_from(note.id) {

@@ -6,6 +6,7 @@ Also known as: Ilsa, the Miller of Stonecap
 - Home: [[Stonecap Mill]]
 - Brother: [[Tobin Dray]]
 - Keeps: [[The Ninth Bell]]
+- Tags: main, blue
 
 ## Summary
 

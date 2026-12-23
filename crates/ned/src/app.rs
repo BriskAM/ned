@@ -6,7 +6,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
 use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
-use ned_core::{Id, Kind, World, git};
+use ned_core::{GroupBy, Id, Kind, World, git};
 use notify::Watcher as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,12 @@ pub struct Ned {
     pub expanded: HashSet<PathBuf>,
     pub closed_groups: HashSet<Kind>,
     pub filter: Option<Kind>,
+    /// Only notes with this tag are in the tree.
+    pub tag_filter: Option<String>,
+    pub group_by: GroupBy,
+    pub closed_sections: HashSet<String>,
+    /// The note whose tag choices are open.
+    pub tag_menu: Option<Id>,
     pub show_left: bool,
     pub show_right: bool,
     pub show_bottom: bool,
@@ -112,7 +118,7 @@ impl Ned {
             eprintln!("ned: {error:#}");
             std::process::exit(2);
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let subscriptions = vec![
             cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
@@ -142,6 +148,10 @@ impl Ned {
             expanded: HashSet::new(),
             closed_groups: [Kind::Reference, Kind::Map].into_iter().collect(),
             filter: None,
+            tag_filter: None,
+            group_by: GroupBy::Kind,
+            closed_sections: HashSet::new(),
+            tag_menu: None,
             show_left: true,
             show_right: true,
             show_bottom: true,
@@ -203,6 +213,27 @@ impl Ned {
     pub fn open_diff(&mut self, path: PathBuf, rev: String, cx: &mut Context<Self>) {
         let text = git::word_diff(&self.world.root, &rev, &path).unwrap_or_else(|e| e.to_string());
         self.open_tab(Tab::Diff { path, rev, text }, cx);
+    }
+
+    pub fn filter_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+        self.tag_filter = if self.tag_filter.as_deref() == Some(tag) { None } else { Some(tag.to_string()) };
+        self.show_left = true;
+        cx.notify();
+    }
+
+    /// Adds or removes a tag in the note's file. The watcher reads it again.
+    pub fn toggle_tag(&mut self, id: Id, tag: &str, cx: &mut Context<Self>) {
+        let mut tags = self.world.note(id).tags.clone();
+        match tags.iter().position(|t| t == tag) {
+            Some(i) => {
+                tags.remove(i);
+            }
+            None => tags.push(tag.to_string()),
+        }
+        if let Err(error) = self.world.set_tags(id, &tags) {
+            self.git.error = Some(format!("Cannot write the tag: {error}"));
+        }
+        cx.notify();
     }
 
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -298,12 +329,16 @@ impl Ned {
                 break;
             }
         }
-        let query = query.trim();
+        // A `#word` keeps only notes with a tag that starts so.
+        let (tags, words): (Vec<&str>, Vec<&str>) = query.split_whitespace().partition(|w| w.starts_with('#'));
+        let query = words.join(" ");
+        let query = query.as_str();
         let mut hits: Vec<(u8, &str, Id)> = self
             .world
             .notes
             .iter()
             .filter(|n| kind.is_none_or(|k| n.kind == k))
+            .filter(|n| tags.iter().all(|want| n.tags.iter().any(|t| t.starts_with(&want[1..]))))
             .filter_map(|n| {
                 let title = n.title.to_lowercase();
                 let rank = if query.is_empty() || title.starts_with(query) {

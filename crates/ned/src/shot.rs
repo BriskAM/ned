@@ -31,7 +31,7 @@ async fn check_input(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path
         eprintln!("shot input: {what} -> {title}");
     };
     // The first name in the first chapter.
-    let at = point(px(360.), px(161.));
+    let at = point(px(360.), px(189.));
     let modifiers = Modifiers::default();
     let _ = window.update(cx, |_, window, cx| {
         window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }), cx);
@@ -112,6 +112,18 @@ const STEPS: &[(&str, Step)] = &[
         if let Some(Tab::Note(_)) = ned.pane().tab() {
             ned.refresh_git(cx);
         }
+    }),
+    ("9-place-by-family", |ned, _, cx| {
+        ned.right_mode = RightMode::Links;
+        ned.group_by = ned_core::GroupBy::Family;
+        open(ned, "Pell", cx);
+        ned.tag_menu = ned.current();
+    }),
+    ("10-by-tag", |ned, _, cx| {
+        ned.group_by = ned_core::GroupBy::Tag;
+        ned.tag_filter = Some("suspect".into());
+        open(ned, "Maud Quillon", cx);
+        ned.tag_menu = None;
     }),
 ];
 

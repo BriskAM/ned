@@ -65,3 +65,36 @@ fn checks() {
     got.sort();
     assert_eq!(got, ["Broken link", "Date conflict", "Impossible travel", "No links", "One-way relation"], "{:#?}", w.checks);
 }
+
+#[test]
+fn tags_families_and_residents() {
+    use ned_core::{GroupBy, Kind};
+    let w = world();
+    let id = |n: &str| w.find(n).unwrap();
+    assert_eq!(w.note(id("Maud Quillon")).tags, ["main", "suspect"]);
+    assert_eq!(w.tag_colour("suspect"), "red");
+    assert_eq!(w.tag_colour("blue"), "blue");
+    assert_eq!(w.tag_colour("unknown"), "grey");
+
+    let names = |place: &str| -> Vec<String> { w.residents(id(place)).iter().map(|r| w.note(r.person).title.clone()).collect() };
+    assert_eq!(names("The Tin Goose"), ["Maud Quillon", "Nell Farrow"]);
+    // Pell holds the inn, so its people count too.
+    assert_eq!(names("Pell"), ["Maud Quillon", "Nell Farrow", "Tobin Farrow"]);
+
+    let people: Vec<_> = w.notes.iter().filter(|n| n.kind == Kind::Person).map(|n| n.id).collect();
+    let families: Vec<_> = w.group(&people, &GroupBy::Family).into_iter().map(|g| (g.0, g.1.len())).collect();
+    assert_eq!(families, [("Dray".into(), 2), ("Farrow".into(), 2), ("Quillon".into(), 2)]);
+}
+
+#[test]
+fn writing_tags_changes_one_line() {
+    use ned_core::with_tags;
+    let tags = |t: &[&str]| t.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let note = "# A\n\n- Born: 1\n- Home: [[B]]\n\nText.\n";
+    let tagged = with_tags(note, &tags(&["red"]));
+    assert_eq!(tagged, "# A\n\n- Born: 1\n- Home: [[B]]\n- Tags: red\n\nText.\n");
+    assert_eq!(with_tags(&tagged, &tags(&["red", "blue"])), tagged.replace("Tags: red", "Tags: red, blue"));
+    assert_eq!(with_tags(&tagged, &[]), note);
+    assert_eq!(with_tags("# A\n\n- Born: \n- Tags: \n", &tags(&["red"])), "# A\n\n- Born: \n- Tags: red\n");
+    assert_eq!(with_tags("# A\n\nText.\n", &tags(&["red"])), "# A\n\n- Tags: red\n\nText.\n");
+}

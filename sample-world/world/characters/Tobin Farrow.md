@@ -6,6 +6,7 @@ Also known as: the Warden
 - Home: [[Pell]]
 - Holds: [[The Toll Ledger]]
 - Rival: [[Maud Quillon]]
+- Tags: suspect
 
 ## Summary
 

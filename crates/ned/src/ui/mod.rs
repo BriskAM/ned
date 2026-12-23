@@ -58,6 +58,11 @@ pub fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
     div().flex_none().px_2().pt_3().pb_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.into())
 }
 
+/// One small dot for each tag of a note.
+pub fn tag_dots(world: &ned_core::World, id: ned_core::Id, p: Palette) -> Div {
+    div().flex().flex_none().items_center().gap_0p5().children(world.note(id).tags.iter().map(|t| div().size(px(6.)).rounded_full().bg(p.named(world.tag_colour(t)))))
+}
+
 /// A toggle in a bar.
 pub fn chip(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
     div()
@@ -165,6 +170,7 @@ impl Ned {
                     .when(i == self.selected, |d| d.bg(p.active))
                     .child(icon(kind_icon(note.kind), p.kind(note.kind)))
                     .child(note.title.clone())
+                    .child(tag_dots(&self.world, id, p))
                     .child(div().flex_1())
                     .child(div().text_xs().text_color(p.muted).child(note.kind.title()))
                     .on_click(cx.listener(move |this, _, window, cx| {

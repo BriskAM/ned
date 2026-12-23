@@ -66,6 +66,11 @@ fn peek(world: &World, id: Id, reason: Option<&str>, palette: Palette) -> Peek {
         }
         lines.push(short.into());
     }
+    let residents = world.residents(id);
+    if !residents.is_empty() {
+        let names: Vec<_> = residents.iter().map(|r| world.note(r.person).title.as_str()).collect();
+        lines.push(format!("People here: {}", names.join(", ")).into());
+    }
     if let Some(reason) = reason {
         lines.push(format!("Chosen because {reason}.").into());
     }
@@ -148,7 +153,7 @@ impl Ned {
                 .child(super::right::diff_text(text, p))
                 .into_any_element(),
             Some(Tab::Note(path)) => match self.world.find_path(path) {
-                Some(id) => self.reading_view(index, id, p).into_any_element(),
+                Some(id) => self.reading_view(index, id, p, cx).into_any_element(),
                 None => div().p_8().text_color(p.muted).child("This file is gone.").into_any_element(),
             },
         };
@@ -196,7 +201,70 @@ impl Ned {
         page
     }
 
-    fn reading_view(&self, pane: usize, id: Id, p: Palette) -> impl IntoElement {
+    /// The tags of a note and the people of a place, above its text.
+    fn facts_strip(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Div {
+        let note = self.world.note(id);
+        let mut tags = div().flex().flex_wrap().items_center().gap_1();
+        for (i, tag) in note.tags.iter().enumerate() {
+            let colour = p.named(self.world.tag_colour(tag));
+            let tag = tag.clone();
+            tags = tags.child(
+                chip(("note-tag", pane * 1000 + i), false, p)
+                    .text_color(p.text)
+                    .bg(colour.opacity(0.18))
+                    .child(div().size(px(7.)).rounded_full().bg(colour))
+                    .child(tag.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
+            );
+        }
+        let open = self.tag_menu == Some(id);
+        tags = tags.child(chip(("add-tag", pane), open, p).child(icon(IconName::Tag, p.muted)).child(if note.tags.is_empty() { "Tag" } else { "" }).on_click(cx.listener(move |this, _, _, cx| {
+            this.tag_menu = if this.tag_menu == Some(id) { None } else { Some(id) };
+            cx.notify();
+        })));
+        let mut strip = div().flex().flex_none().flex_col().gap_1().px_8().pt_3().text_xs().child(tags);
+        if open {
+            let mut choices: Vec<String> = self.world.tag_colours.iter().map(|t| t.0.clone()).collect();
+            choices.extend(self.world.all_tags().into_iter().map(|t| t.0));
+            choices.extend(["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"].map(String::from));
+            let mut seen = std::collections::HashSet::new();
+            choices.retain(|t| seen.insert(t.clone()));
+            let mut row = div().flex().flex_wrap().gap_0p5();
+            for (i, tag) in choices.into_iter().enumerate() {
+                let on = note.tags.contains(&tag);
+                let colour = p.named(self.world.tag_colour(&tag));
+                row = row.child(
+                    chip(("choose-tag", pane * 1000 + i), on, p)
+                        .child(div().size(px(7.)).rounded_full().bg(colour))
+                        .child(tag.clone())
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_tag(id, &tag, cx))),
+                );
+            }
+            strip = strip.child(row);
+        }
+        let residents = self.world.residents(id);
+        if !residents.is_empty() {
+            let mut row = div().flex().flex_wrap().items_center().gap_1().child(div().text_color(p.muted).child("People here"));
+            for (i, r) in residents.into_iter().enumerate() {
+                let person = r.person;
+                let at = if r.at == id { String::new() } else { format!(" · {}", self.world.note(r.at).title) };
+                row = row.child(
+                    chip(("resident", pane * 100_000 + i), false, p)
+                        .text_color(p.text)
+                        .border_1()
+                        .border_color(p.border)
+                        .child(icon(IconName::User, p.accent))
+                        .child(self.world.note(person).title.clone())
+                        .child(div().text_color(p.muted).child(format!("{}{at}", r.how)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open(person, cx))),
+                );
+            }
+            strip = strip.child(row);
+        }
+        strip
+    }
+
+    fn reading_view(&self, pane: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let note = self.world.note(id);
         let Page { text, cards, .. } = self.page(id, p);
         let folder = note.path.parent().map(PathBuf::from).unwrap_or_default();
@@ -229,6 +297,14 @@ impl Ned {
                 cx.new(|_| card).into()
             });
 
-        div().size_full().flex().justify_center().child(div().h_full().w_full().max_w(px(780.)).px_8().py_4().text_size(px(15.)).line_height(relative(1.7)).child(view))
+        let column = div()
+            .h_full()
+            .w_full()
+            .max_w(px(780.))
+            .flex()
+            .flex_col()
+            .child(self.facts_strip(pane, id, p, cx))
+            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(15.)).line_height(relative(1.7)).child(view));
+        div().size_full().flex().justify_center().child(column)
     }
 }

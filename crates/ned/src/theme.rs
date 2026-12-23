@@ -62,6 +62,22 @@ impl Palette {
         }
     }
 
+    /// The colour of a tag, by its colour name.
+    pub fn named(&self, name: &str) -> Hsla {
+        let both = |dark, light| c(if self.dark { dark } else { light });
+        match name {
+            "red" => self.red,
+            "orange" => both(0xd19a66, 0xad5f1d),
+            "yellow" => self.yellow,
+            "green" => self.green,
+            "teal" => both(0x6eb4bf, 0x2a7d89),
+            "blue" => self.accent,
+            "purple" => both(0xb477cf, 0x8a46a8),
+            "pink" => both(0xe08bb5, 0xb03a78),
+            _ => self.muted,
+        }
+    }
+
     /// One colour for each kind, used by icons and graph dots.
     pub fn kind(&self, kind: Kind) -> Hsla {
         match kind {

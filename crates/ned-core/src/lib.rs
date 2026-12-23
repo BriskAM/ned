@@ -7,8 +7,10 @@ pub mod names;
 pub mod time;
 pub mod travel;
 mod checks;
+mod group;
 
 pub use checks::Check;
+pub use group::{COLOURS, GroupBy, Resident, tags_in, with_tags};
 
 use anyhow::{Context as _, Result};
 use std::collections::{BTreeMap, HashMap};
@@ -72,6 +74,7 @@ pub struct Note {
     pub text: String,
     pub parsed: md::Parsed,
     pub aliases: Vec<String>,
+    pub tags: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +99,8 @@ pub struct World {
     pub scenes: Vec<travel::Scene>,
     pub events: Vec<travel::Event>,
     pub checks: Vec<Check>,
+    /// Tag names and their colour names, from the `Tag | Colour` tables.
+    pub tag_colours: Vec<(String, String)>,
     /// The text of each note in small letters, for search.
     pub lower: Vec<String>,
     /// For each chapter, the notes its text names. For each note, the chapters
@@ -138,7 +143,8 @@ impl World {
                 .map(|a| a.trim().to_string())
                 .filter(|a| !a.is_empty())
                 .collect();
-            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases });
+            let tags = parsed.fields.iter().filter(|f| f.key.eq_ignore_ascii_case("Tags")).flat_map(|f| group::tags_in(&f.value)).collect();
+            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases, tags });
         }
 
         let by_name = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
@@ -154,6 +160,7 @@ impl World {
             scenes: Vec::new(),
             events: Vec::new(),
             checks: Vec::new(),
+            tag_colours: Vec::new(),
             lower: Vec::new(),
             named: Vec::new(),
         };
@@ -163,6 +170,7 @@ impl World {
         world.modes = travel::modes(&world);
         world.scenes = travel::scenes(&world);
         world.events = travel::events(&world);
+        world.tag_colours = group::tag_table(&world);
         world.mentions = names::find_all(&world);
         world.named = vec![Vec::new(); world.notes.len()];
         for chapter in 0..world.notes.len() {
@@ -285,6 +293,14 @@ impl World {
             if *to != id {
                 spans.push((m.range.clone(), format!("[{}](ned:{to})", &note.text[m.range.clone()])));
             }
+        }
+        // The reading view shows tags as chips, so their line is left out.
+        let mut at = 0;
+        for line in note.text.split_inclusive('\n') {
+            if line.to_ascii_lowercase().starts_with("- tags:") {
+                spans.push((at..at + line.len(), String::new()));
+            }
+            at += line.len();
         }
         spans.sort_by_key(|s| s.0.start);
         let mut out = String::with_capacity(note.text.len() * 2);

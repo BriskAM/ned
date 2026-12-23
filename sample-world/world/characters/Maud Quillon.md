@@ -5,6 +5,9 @@ Also known as: the Auditor
 - Born: 17 Thaw 180
 - Home: [[Tarn Abbey]]
 - Friend: [[Tobin Dray]]
+- Sibling: [[Wren Quillon]]
+- Lodges: [[The Tin Goose]]
+- Tags: main, suspect
 
 ## Summary
 

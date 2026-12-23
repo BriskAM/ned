@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod scaffold;
 #[cfg(feature = "shot")]
 mod shot;
 mod theme;

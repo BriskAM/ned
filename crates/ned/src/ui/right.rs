@@ -118,8 +118,16 @@ impl Ned {
         let Some(id) = self.current() else {
             return body.child(caption("Open a note to see its links", p));
         };
-        let mut body = body.child(graph::local(&self.world, id, p)).child(caption("Links", p));
-        let links = self.world.neighbors(id).into_iter().filter(|e| !matches!(self.world.note(e.to).kind, Kind::Reference | Kind::Chapter));
+        let mut body = body.child(graph::local(&self.world, id, p));
+        let residents = self.world.residents(id);
+        if !residents.is_empty() {
+            body = body.child(caption("People here", p));
+            for (i, r) in residents.iter().take(MOST_ROWS).enumerate() {
+                body = body.child(self.note_row(("resident", i), r.person, r.how.clone(), p, cx));
+            }
+        }
+        body = body.child(caption("Links", p));
+        let links = self.world.neighbors(id).into_iter().filter(|e| !matches!(self.world.note(e.to).kind, Kind::Reference | Kind::Chapter) && !residents.iter().any(|r| r.person == e.to));
         let links: Vec<_> = links.collect();
         let more = links.len().saturating_sub(MOST_ROWS);
         for (i, edge) in links.into_iter().take(MOST_ROWS).enumerate() {

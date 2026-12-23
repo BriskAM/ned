@@ -48,7 +48,7 @@ fn main() -> std::io::Result<()> {
     time("links of one person", &mut || drop(w.neighbors(id)));
     time("links of one chapter", &mut || drop(w.neighbors(chapter)));
     time("linked text of a chapter", &mut || drop(w.linked_markdown(chapter)));
-    time("chapters that name a person", &mut || drop(w.seen_in(id)));
+    time("chapters that name a person", &mut || { std::hint::black_box(w.seen_in(id)); });
         let (a, b) = (w.find("Place0").unwrap(), w.find("Place250").unwrap());
     time("one trip", &mut || drop(travel::fastest(&w, a, b, &[], None)));
     if std::env::args().any(|a| a == "keep") { println!("{}", root.display()); return Ok(()); }

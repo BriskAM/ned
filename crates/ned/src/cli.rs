@@ -1,7 +1,7 @@
 //! The `ned` commands that an agent uses. They answer from the same code as
 //! the app, and never change a note.
 
-use ned_core::{Id, World, travel};
+use ned_core::{GroupBy, Id, Kind, World, travel};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -14,11 +14,20 @@ ned links <note>                    links in and out, with reasons
 ned names <chapter>                 names found in a note
 ned travel <from> <to>              fastest trip
       [--by walk,boat] [--month Frost]
+ned list                            notes, filtered and grouped
+      [--kind person] [--tag suspect] [--group tag|family|home|<field>]
+ned who <place>                     who lives, lodges or works there
+ned tags                            tags, colours and counts
+ned tag <note> +red -blue           change the tags of a note
+ned new <kind> <name>               make a note from a template
+ned init <folder>                   make an empty world
+ned formats                         the file formats, for AGENTS.md
 
-Options for all commands: --world <folder>, --json";
+Options for all commands: --world <folder>, --json
+Only tag, new and init write files.";
 
 pub fn is_command(first: Option<&str>) -> bool {
-    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "help" | "--help" | "-h"))
+    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "init" | "formats" | "help" | "--help" | "-h"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -34,6 +43,7 @@ pub fn run(args: &[String]) -> i32 {
 fn command(args: &[String]) -> Result<i32, String> {
     let mut words = Vec::new();
     let (mut root, mut by, mut month, mut as_json) = (None, Vec::new(), None, false);
+    let (mut kind, mut tag, mut group) = (None, None, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -42,6 +52,9 @@ fn command(args: &[String]) -> Result<i32, String> {
             "--by" => by = value()?.split(',').map(str::to_string).collect(),
             "--month" => month = Some(value()?),
             "--json" => as_json = true,
+            "--kind" => kind = Some(value()?),
+            "--tag" => tag = Some(value()?.to_lowercase()),
+            "--group" => group = Some(value()?),
             _ => words.push(arg.clone()),
         }
     }
@@ -49,6 +62,20 @@ fn command(args: &[String]) -> Result<i32, String> {
     if matches!(command, "help" | "--help" | "-h") {
         println!("{USAGE}");
         return Ok(0);
+    }
+    match command {
+        "formats" => {
+            print!("{}", crate::scaffold::FORMATS);
+            return Ok(0);
+        }
+        "init" => {
+            let folder = PathBuf::from(words.get(1).ok_or("a folder is missing")?);
+            for path in crate::scaffold::init(&folder)? {
+                println!("made {}", path.display());
+            }
+            return Ok(0);
+        }
+        _ => {}
     }
     let root = root.or_else(|| std::env::var_os("NED_WORLD").map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
     let world = World::open(&root).map_err(|e| format!("{e:#}"))?;
@@ -130,6 +157,90 @@ fn command(args: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "tags" => {
+            for (name, count) in world.all_tags() {
+                println!("{name}\t{}\t{count}", world.tag_colour(&name));
+            }
+            Ok(0)
+        }
+        "tag" => {
+            let id = find(1)?;
+            if words.len() < 3 {
+                return Err("give +tag or -tag".into());
+            }
+            let mut tags = world.note(id).tags.clone();
+            for change in &words[2..] {
+                if let Some(add) = change.strip_prefix('+') {
+                    tags.extend(ned_core::tags_in(add).into_iter().filter(|t| !tags.contains(t)).collect::<Vec<_>>());
+                } else if let Some(remove) = change.strip_prefix('-') {
+                    tags.retain(|t| !t.eq_ignore_ascii_case(remove));
+                } else {
+                    return Err(format!("{change} must start with + or -"));
+                }
+            }
+            world.set_tags(id, &tags).map_err(|e| e.to_string())?;
+            println!("{}: {}", title(id), tags.join(", "));
+            Ok(0)
+        }
+        "who" => {
+            let place = find(1)?;
+            let residents = world.residents(place);
+            if as_json {
+                let list: Vec<_> = residents.iter().map(|r| json!({"person": title(r.person), "how": r.how, "at": title(r.at)})).collect();
+                println!("{}", json!(list));
+            } else {
+                for r in residents {
+                    println!("{}\t{}\t{}", title(r.person), r.how, title(r.at));
+                }
+            }
+            Ok(0)
+        }
+        "list" => {
+            let kind = kind.map(|k| kind_named(&k).ok_or(format!("unknown kind {k}"))).transpose()?;
+            let ids: Vec<Id> = world
+                .notes
+                .iter()
+                .filter(|n| kind.is_none_or(|k| n.kind == k))
+                .filter(|n| tag.as_ref().is_none_or(|t| n.tags.contains(t)))
+                .map(|n| n.id)
+                .collect();
+            let by = GroupBy::parse(group.as_deref().unwrap_or("kind"));
+            let groups = world.group(&ids, &by);
+            if as_json {
+                let list: Vec<_> = groups.iter().map(|(name, ids)| json!({"group": name, "notes": ids.iter().map(|&i| title(i)).collect::<Vec<_>>()})).collect();
+                println!("{}", json!(list));
+            } else {
+                for (name, ids) in groups {
+                    println!("{name}");
+                    for id in ids {
+                        println!("  {}", title(id));
+                    }
+                }
+            }
+            Ok(0)
+        }
+        "new" => {
+            let kind = words.get(1).and_then(|k| kind_named(k)).ok_or("give a kind: person, place, object, lore or plan")?;
+            let name = words.get(2..).map(|w| w.join(" ")).filter(|n| !n.is_empty()).ok_or("a name is missing")?;
+            if let Some(id) = world.find(&name) {
+                return Err(format!("{name} is already {}", world.note(id).path.display()));
+            }
+            println!("made {}", crate::scaffold::new_note(&world.root, kind, &name)?.display());
+            Ok(0)
+        }
         _ => Err(format!("unknown command {command}\n{USAGE}")),
     }
+}
+
+fn kind_named(text: &str) -> Option<Kind> {
+    Some(match text.to_lowercase().trim_end_matches('s') {
+        "person" | "people" | "character" => Kind::Person,
+        "place" | "location" => Kind::Place,
+        "object" | "item" => Kind::Object,
+        "lore" => Kind::Lore,
+        "plan" | "arc" => Kind::Plan,
+        "chapter" => Kind::Chapter,
+        "map" => Kind::Map,
+        _ => return None,
+    })
 }

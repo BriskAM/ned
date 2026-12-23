@@ -6,6 +6,7 @@ Also known as: Tob
 - Home: [[Stonecap Mill]]
 - Sister: [[Ilsabet Dray]]
 - Friend: [[Maud Quillon]]
+- Tags: main, clue
 
 ## Summary
 

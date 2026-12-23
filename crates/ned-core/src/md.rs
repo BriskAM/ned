@@ -108,7 +108,7 @@ pub fn parse(text: &str) -> Parsed {
         let body = trimmed.strip_prefix("- ").unwrap_or(trimmed);
         let listed = body.len() != trimmed.len();
         if let Some((key, value)) = body.split_once(": ") {
-            let known = key.eq_ignore_ascii_case("Also known as") || key.eq_ignore_ascii_case("Aliases");
+            let known = ["Also known as", "Aliases", "Tags"].iter().any(|k| key.eq_ignore_ascii_case(k));
             if (listed || known) && key.len() <= 24 && !key.contains(['[', '.', ',']) {
                 out.fields.push(Field {
                     key: key.to_string(),
