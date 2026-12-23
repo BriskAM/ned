@@ -1,13 +1,11 @@
 #!/bin/sh
-# Builds ned.app in target/. Run it from the project root.
+# Builds ned.app in target/, as a release build. Run it from the project root.
 set -e
-cargo build -p ned "$@"
-profile=debug
-case "$*" in *--release*) profile=release ;; esac
+cargo build --release -p ned
 app=target/ned.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "target/$profile/ned" "$app/Contents/MacOS/ned"
+cp target/release/ned "$app/Contents/MacOS/ned"
 cp -R sample-world "$app/Contents/Resources/sample-world"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
