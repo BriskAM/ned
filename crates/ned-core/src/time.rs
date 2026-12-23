@@ -14,6 +14,8 @@ use crate::World;
 pub struct Calendar {
     months: Vec<Month>,
     weekdays: Vec<String>,
+    /// The week starts again on the first day of each year.
+    restarts: bool,
     eras: Vec<Era>,
 }
 
@@ -63,7 +65,7 @@ fn number(word: &str) -> Option<i64> {
 
 impl Calendar {
     pub fn of(world: &World) -> Calendar {
-        let mut cal = Calendar { months: Vec::new(), weekdays: Vec::new(), eras: Vec::new() };
+        let mut cal = Calendar { months: Vec::new(), weekdays: Vec::new(), restarts: false, eras: Vec::new() };
         for note in &world.notes {
             for table in &note.parsed.tables {
                 let cell = |row: &[String], i: usize| row.get(i).map_or("", |c| c.trim()).to_string();
@@ -82,6 +84,9 @@ impl Calendar {
                     }
                 }
                 if let Some(day) = table.column("Weekday") {
+                    if let Some(again) = table.column("Starts again") {
+                        cal.restarts |= table.rows.iter().any(|(_, row)| cell(row, again).eq_ignore_ascii_case("each year"));
+                    }
                     cal.weekdays.extend(table.rows.iter().map(|(_, row)| cell(row, day)).filter(|d| !d.is_empty()));
                 }
                 if let Some([era, first]) = table.columns(["Era", "First year"]) {
@@ -168,7 +173,8 @@ impl Calendar {
         if self.weekdays.is_empty() || date.day.is_none() || date.month.is_none() || date.year == 0 {
             return None;
         }
-        let since = self.ordinal(date) - self.ordinal(Date { year: 1, month: Some(0), day: Some(1) });
+        let start = if self.restarts { date.year } else { 1 };
+        let since = self.ordinal(date) - self.ordinal(Date { year: start, month: Some(0), day: Some(1) });
         Some(&self.weekdays[since.rem_euclid(self.weekdays.len() as i64) as usize])
     }
 

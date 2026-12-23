@@ -415,3 +415,16 @@ fn checkpoints_keep_and_restore_without_touching_the_branch() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "three\n");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_week_can_start_again_each_year() {
+    let dir = std::env::temp_dir().join(format!("ned-week-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Calendar.md"), "# Calendar\n\n| Month | Days |\n|---|---|\n| Frost | 30 |\n\n| Weekday | Starts again |\n|---|---|\n| One | each year |\n| Two | |\n| Three | |\n| Four | |\n| Five | |\n| Six | |\n| Seven | |\n").unwrap();
+    let cal = ned_core::time::Calendar::of(&ned_core::World::open(&dir).unwrap());
+    for year in [1, 2, 502] {
+        let date = cal.parse(&format!("4 Frost {year}")).unwrap();
+        assert_eq!(cal.weekday(date), Some("Four"), "year {year}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
