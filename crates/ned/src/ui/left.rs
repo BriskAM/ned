@@ -271,9 +271,10 @@ impl Ned {
                     let button = icon_button(("facets", i), IconName::ListFilter, chosen > 0, p)
                         .when(chosen == 0, |d| d.invisible().group_hover("row", |s| s.visible()))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.pick(ViewMenu::Facets(kind), window, cx);
+                            this.menu_at = event.position().y;
                         }));
                     d.child(super::hint(button, format!("Filter {}", kind.title().to_lowercase())))
                 })
@@ -289,7 +290,7 @@ impl Ned {
                 let id = *id;
                 Self::level(i, 1 + usize::from(*level).max(1), p)
                     .child(icon(IconName::Hash, p.muted))
-                    .child(div().text_color(p.muted).child(text.clone()))
+                    .child(div().min_w_0().truncate().text_color(p.muted).child(text.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
             }
             Item::Caption(text) => Self::level(i, 2, p).child(caption(text.clone(), p).p_0()),
@@ -298,7 +299,7 @@ impl Ned {
                 row(("item", i), p)
                     .child(icon(if *open { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
                     .when_some(colour.as_ref(), |d, c| d.child(div().flex_none().size(rems(8./14.)).rounded_full().bg(p.named(c))))
-                    .child(div().child(name.clone()))
+                    .child(div().min_w_0().truncate().child(name.clone()))
                     .child(div().flex_1())
                     .child(div().text_sm().text_color(p.muted).child(count.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -313,8 +314,8 @@ impl Ned {
                 let other = self.world.note(to);
                 Self::level(i, 2, p)
                     .child(self.note_icon(to, p.muted, p))
-                    .child(other.title.clone())
-                    .when(label != "link" && label != "named", |d| d.child(div().text_sm().text_color(p.muted).child(label.clone())))
+                    .child(div().min_w_0().truncate().child(other.title.clone()))
+                    .when(label != "link" && label != "named", |d| d.child(div().flex_none().text_sm().text_color(p.muted).child(label.clone())))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         if event.modifiers().platform { this.open_popup(to, cx) } else { this.open(to, cx) }
                     }))
@@ -324,7 +325,7 @@ impl Ned {
                 let note = event.note;
                 Self::level(i, 1, p)
                     .child(div().flex_none().text_sm().text_color(p.muted).child(event.date.clone()))
-                    .child(event.text.clone())
+                    .child(div().min_w_0().truncate().child(event.text.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open(note, cx);
                         this.set_bottom(BottomTab::Timeline, window, cx);
@@ -334,10 +335,13 @@ impl Ned {
     }
 
     /// A row at this depth in the tree, with a guide line for each level above.
+    /// The first level starts where the icon of its group is, and each line runs
+    /// down from the middle of the mark above it.
     fn level(i: usize, depth: usize, p: Palette) -> Stateful<Div> {
+        let start = |depth: usize| if depth == 0 { 0.5 } else { 1.625 + (depth - 1) as f32 * 0.875 };
         row(("item", i), p)
-            .pl(rems((8. + depth as f32 * 12.) / 14.))
-            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
+            .pl(rems(start(depth)))
+            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems(start(d) + 0.375)).w(px(1.)).bg(p.border)))
     }
 
     fn note_item(&self, i: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -373,7 +377,7 @@ impl Ned {
                     })),
             )
             .child(self.note_icon(id, p.muted, p))
-            .child(note.title.clone())
+            .child(div().min_w_0().truncate().child(note.title.clone()))
             .child(tag_dots(&self.world, id, p))
             .when(self.world.view.alternate.is_some() && note.from_alternate.is_some(), |d| d.child(icon(IconName::GitFork, p.yellow)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {

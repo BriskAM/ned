@@ -42,6 +42,10 @@ pub const ICONS: &[(&str, &str)] = &[
     ("square", "shape block"), ("triangle", "shape warning"), ("hexagon", "shape"), ("asterisk", "note mark"),
 ];
 
+/// The side of one icon in the panel, in rems, and how many are in a row.
+const CELL: f32 = 32. / 14.;
+const COLUMNS: f32 = 12.;
+
 /// Whether a word of a search fits the look: the icon, what it means or the colour.
 pub fn look_matches(look: Option<&Look>, word: &str) -> bool {
     let Some(look) = look else { return false };
@@ -127,16 +131,13 @@ impl Ned {
         let colour = look.colour.as_deref().map_or(p.text, |c| p.named(c));
         let swatches = ned_core::COLOURS.iter().enumerate().map(|(i, &c)| {
             let on = look.colour.as_deref() == Some(c);
-            div()
-                .id(("colour", i))
-                .size(rems(20. / 14.))
-                .rounded_full()
-                .border_2()
-                .border_color(if on { p.text } else { p.panel })
-                .cursor_pointer()
-                .child(div().size_full().rounded_full().bg(p.named(c)))
+            // In a cell as wide as an icon's, so that the two line up.
+            super::hint(div().id(("colour", i)).flex().items_center().justify_center().size(rems(CELL)).cursor_pointer(), c)
+                .child(div().size(rems(20. / 14.)).rounded_full().border_2().border_color(if on { p.text } else { p.panel }).child(div().size_full().rounded_full().bg(p.named(c))))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_look(|l| l.colour = (!on).then(|| c.into()), cx)))
         });
+        // Enter takes the first one that fits.
+        let typed = !self.picker.read(cx).value().trim().is_empty();
         let symbols = self.look_matches_typed(cx).into_iter().enumerate().map(|(i, symbol)| {
             let on = look.icon.as_deref() == Some(symbol);
             super::hint(
@@ -145,10 +146,10 @@ impl Ned {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(rems(32. / 14.))
+                    .size(rems(CELL))
                     .rounded_md()
                     .cursor_pointer()
-                    .when(on, |d| d.bg(p.active))
+                    .when(on || (typed && i == 0), |d| d.bg(p.active))
                     .hover(move |s| s.bg(p.hover))
                     .child(named(symbol, if on { colour } else { p.text }).small()),
                 symbol.replace('-', " "),
@@ -157,10 +158,10 @@ impl Ned {
         });
         let card = popover(p)
             .id("looks")
-            .w(rems(392. / 14.))
+            .w(rems(COLUMNS * CELL + (COLUMNS - 1.) * 0.125 + 1.2))
             .overflow_hidden()
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(div().px_3().pt_2().pb_1().flex().items_center().gap_2().child(self.path_icon(&path, IconName::File, p.muted, p)).child(div().flex_1().child(name)).child(
+            .child(div().px_3().pt_2().pb_1().flex().items_center().gap_2().child(self.path_icon(&path, IconName::File, p.muted, p)).child(div().flex_1().min_w_0().truncate().child(name)).child(
                 button("look-reset", p).child("Default").on_click(cx.listener(|this, _, _, cx| {
                     this.set_look(
                         |l| {
@@ -171,8 +172,8 @@ impl Ned {
                     )
                 })),
             ))
-            .child(div().px_2().py_1().border_y_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
-            .child(div().px_3().py_2().flex().gap_2().children(swatches))
+            .child(div().px_1().py_1().border_y_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
+            .child(div().px_2().py_1().flex().gap_0p5().children(swatches))
             .child(div().id("symbols").px_2().pb_2().flex().flex_wrap().gap_0p5().max_h(rems(280. / 14.)).overflow_y_scroll().children(symbols))
             .child(div().flex().px_2().py_1().border_t_1().border_color(p.border).child(chip("look-tags", false, p).child(icon(IconName::Tag, p.muted)).child("Tags…").on_click(cx.listener(|this, _, window, cx| {
                 if let Some(path) = this.target.clone() {

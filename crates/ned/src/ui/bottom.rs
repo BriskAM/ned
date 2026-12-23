@@ -112,6 +112,13 @@ impl Ned {
         div().size_full().flex().flex_col().child(order).child(head).child(list)
     }
 
+    /// Shows the files of a commit in the git graph.
+    pub fn pick_commit(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        let files = ned_core::git::commit_files(&self.world.root, &hash);
+        self.picked_commit = Some((hash, files));
+        self.set_bottom(BottomTab::GitGraph, window, cx);
+    }
+
     fn git_graph(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         if self.git.graph.is_empty() {
             return div().p_3().text_color(p.muted).child("No commits");
@@ -131,10 +138,13 @@ impl Ned {
                     .child(lanes::cell(120., commit.when.clone(), p))
                     .child(lanes::cell(120., commit.author.clone(), p))
                     .child(lanes::cell(80., commit.hash.clone(), p))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let files = ned_core::git::commit_files(&this.world.root, &hash);
-                        this.picked_commit = Some((hash.clone(), files));
-                        cx.notify();
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.picked_commit.as_ref().is_some_and(|(picked, _)| *picked == hash) {
+                            this.picked_commit = None;
+                            cx.notify();
+                        } else {
+                            this.pick_commit(hash.clone(), window, cx);
+                        }
                     })),
             );
         }
@@ -148,7 +158,7 @@ impl Ned {
                 // Git gives paths from the top of the repository.
                 let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone()).or_else(|| Some(self.world.root.join(path)).filter(|p| p.is_file()));
                 let rev = hash.clone();
-                detail = detail.child(row(("commit-file", i), p).child(path.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                detail = detail.child(row(("commit-file", i), p).child(div().min_w_0().truncate().child(path.clone())).on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(found) = &found {
                         this.open_diff(found.clone(), format!("{rev}~1"), cx);
                     }
@@ -231,7 +241,7 @@ impl Ned {
         let mut detail = div().id("travel-legs").flex_none().w(rems(270./14.)).flex().flex_col().overflow_y_scroll().border_l_1().border_color(p.border).px_1();
         match target.and_then(|to| any.to(&self.world, to).map(|t| (to, t))) {
             Some((to, trip)) => {
-                detail = detail.child(caption(format!("To {}: {}, {} day(s)", self.world.note(to).title, hours(trip.hours), trip.days), p));
+                detail = detail.child(caption(format!("To {}: {}, {} {}", self.world.note(to).title, hours(trip.hours), trip.days, if trip.days == 1 { "day" } else { "days" }), p).pt_0());
                 for leg in trip.legs {
                     detail = detail.child(
                         div()
@@ -243,7 +253,7 @@ impl Ned {
                     );
                 }
             }
-            None => detail = detail.child(caption("Choose a place to see each part", p)),
+            None => detail = detail.child(caption("Choose a place to see each part", p).pt_0()),
         }
 
         div().size_full().flex().flex_col().child(head).child(div().flex_1().min_h_0().flex().child(table).child(detail)).into_any_element()

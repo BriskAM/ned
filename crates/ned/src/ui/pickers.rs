@@ -28,7 +28,12 @@ pub struct Entry {
     /// The colour of a tag, or of a value that is a colour.
     dot: Option<String>,
     title: String,
+    /// A second line.
     detail: String,
+    /// Quiet words after the title.
+    note: String,
+    /// How many have it, at the right.
+    count: Option<usize>,
     chosen: bool,
     pick: Pick,
 }
@@ -55,7 +60,18 @@ impl Ned {
             self.view_menu = Some(which);
             self.selected = 0;
             self.picker_scroll.scroll_to_item(0);
+            let hint = match which {
+                ViewMenu::Project => "Search folders…",
+                ViewMenu::Branch => "Search or name a new branch…",
+                ViewMenu::Theme => "Search themes…",
+                ViewMenu::Facets(_) => "Search filters…",
+                ViewMenu::Tags => "Search or type a new tag…",
+                ViewMenu::Look => "Search icons, or type a colour…",
+                ViewMenu::Timeline => "Search timelines…",
+                ViewMenu::AsOf => "Search chapters…",
+            };
             self.picker.update(cx, |input, cx| {
+                input.set_placeholder(hint, window, cx);
                 input.set_value("", window, cx);
                 input.focus(window, cx);
             });
@@ -66,7 +82,7 @@ impl Ned {
     fn pick_entries(&self, which: ViewMenu, cx: &App) -> Vec<Entry> {
         let typed = self.picker.read(cx).value().trim().to_string();
         let wanted = typed.to_lowercase();
-        let entry = |section: &str, title: String, detail: String, chosen, pick| Entry { section: section.into(), dot: None, title, detail, chosen, pick };
+        let entry = |section: &str, title: String, detail: String, chosen, pick| Entry { section: section.into(), dot: None, title, detail, note: String::new(), count: None, chosen, pick };
         let mut out = Vec::new();
         match which {
             ViewMenu::Project => {
@@ -124,8 +140,7 @@ impl Ned {
                     for (value, count) in facet.values {
                         let on = chosen.is_some_and(|c| c.contains(&(facet.name.clone(), value.clone())));
                         let dot = if facet.name == "Colour" { Some(value.clone()) } else if facet.name.starts_with("field:") { None } else { Some(self.world.tag_colour(&value).to_string()) };
-                        let title = format!("{value}  ·  {count}");
-                        out.push(Entry { dot, ..entry(&section, title, String::new(), on, Pick::Facet(kind, facet.name.clone(), value)) });
+                        out.push(Entry { dot, count: Some(count), ..entry(&section, value.clone(), String::new(), on, Pick::Facet(kind, facet.name.clone(), value)) });
                     }
                 }
             }
@@ -148,13 +163,12 @@ impl Ned {
                 }
                 for (group, tag, meaning) in known {
                     let dot = Some(self.world.tag_colour(&tag).to_string());
-                    let title = if meaning.is_empty() { tag.clone() } else { format!("{tag}  ·  {meaning}") };
-                    out.push(Entry { dot, ..entry(&group, title, String::new(), have.contains(&tag), Pick::Tag(tag)) });
+                    out.push(Entry { dot, note: meaning, ..entry(&group, tag.clone(), String::new(), have.contains(&tag), Pick::Tag(tag)) });
                 }
             }
             _ => {}
         }
-        out.retain(|e| e.title.to_lowercase().contains(&wanted) || e.section.to_lowercase().contains(&wanted));
+        out.retain(|e| e.title.to_lowercase().contains(&wanted) || e.note.to_lowercase().contains(&wanted) || e.detail.to_lowercase().contains(&wanted) || e.section.to_lowercase().contains(&wanted));
         if which == ViewMenu::Tags && !wanted.is_empty() && !out.iter().any(|e| matches!(&e.pick, Pick::Tag(t) if *t == wanted)) {
             out.push(entry("New", format!("Add tag {wanted}"), String::new(), false, Pick::Tag(wanted.clone())));
         }
@@ -243,15 +257,52 @@ impl Ned {
                     .when(two, |d| d.h(rems(38./13.)))
                     .when(i == self.selected, |d| d.bg(p.active))
                     .child(div().flex().flex_none().w(rems(14./13.)).when(entry.chosen, |d| d.child(icon(IconName::Check, p.accent))))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().flex().items_center().gap_1p5().children(entry.dot.map(|c| div().flex_none().size(rems(7./14.)).rounded_full().bg(p.named(&c)))).child(entry.title)).when(two, |d| d.child(div().text_sm().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .children(entry.dot.map(|c| div().flex_none().size(rems(7. / 14.)).rounded_full().bg(p.named(&c))))
+                                    .child(div().min_w_0().truncate().child(entry.title))
+                                    .when(!entry.note.is_empty(), |d| d.child(div().flex_1().min_w_0().truncate().text_sm().text_color(p.muted).child(entry.note))),
+                            )
+                            .when(two, |d| d.child(div().text_sm().text_color(p.muted).truncate().child(entry.detail))),
+                    )
+                    .children(entry.count.map(|n| div().flex_none().text_sm().text_color(p.muted).child(n.to_string())))
                     .on_click(cx.listener(move |this, _, window, cx| this.take(pick.clone(), window, cx))),
             );
         }
+        let wide = match which {
+            ViewMenu::Theme => 260.,
+            ViewMenu::Facets(_) => 280.,
+            ViewMenu::Tags => 420.,
+            _ => 360.,
+        };
+        let head = self.target.as_ref().filter(|_| which == ViewMenu::Tags).map(|path| {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .pt_2()
+                .pb_1()
+                .child(self.path_icon(path, IconName::File, p.muted, p))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .child(super::button("edit-guide", p).child("Tag guide").on_click(cx.listener(|this, _, _, cx| {
+                    this.view_menu = None;
+                    this.open_guide(cx);
+                })))
+        });
         let mut card = popover(p)
             .id("picker")
-            .absolute()
-            .top(rems(34./13.))
-            .w(rems(if which == ViewMenu::Theme { 260. } else { 360. } / 13.))
+            .w(rems(wide / 13.))
             .on_click(|_, _, cx| cx.stop_propagation())
             .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 match event.keystroke.key.as_str() {
@@ -264,18 +315,23 @@ impl Ned {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(div().px_2().py_1().border_b_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
+            .children(head)
+            .child(div().px_1().py_1().border_b_1().border_color(p.border).child(Input::new(&self.picker).appearance(false)))
             .child(list);
+        // A list hangs from its button, and stays inside the window.
+        let scale = crate::theme::scale();
+        let (wide, room) = (px(wide * scale), self.viewport);
         card = match which {
-            ViewMenu::Theme => card.right(rems(8./13.)),
-            _ => card.left(px(match which {
-                ViewMenu::Project => 76.,
-                ViewMenu::Timeline => 190.,
-                ViewMenu::AsOf => 270.,
-                ViewMenu::Facets(_) => 8.,
-                ViewMenu::Tags => 480.,
-                _ => 140.,
-            } * crate::theme::scale())),
+            ViewMenu::Tags => card,
+            ViewMenu::Facets(_) => {
+                let tall = px((children as f32 * 21. + 54.).min(414.) * scale);
+                let top = (self.menu_at + px(12. * scale)).min(room.height - tall - px(12.)).max(px(34. * scale));
+                card.absolute().left(px(20. * scale)).top(top)
+            }
+            _ => {
+                let at = self.anchors.borrow().iter().find(|a| a.0 == which).map_or(px(76. * scale), |a| a.1.left());
+                card.absolute().top(rems(34. / 13.)).left(at.min(room.width - wide - px(8.)).max(px(8.)))
+            }
         };
         if which == ViewMenu::Project {
             card = card.child(div().flex().flex_col().py_1().border_t_1().border_color(p.border).child(row("open-folder", p).mx_1().rounded_sm().child(icon(IconName::FolderOpen, p.muted)).child("Open Folder…").on_click(cx.listener(|this, _, window, cx| {
@@ -289,6 +345,8 @@ impl Ned {
             .absolute()
             .inset_0()
             .occlude()
+            // The tags of a file open where its icon panel does.
+            .when(which == ViewMenu::Tags, |d| d.flex().justify_center().items_start().pt(rems(72. / 14.)))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.view_menu = None;
                 this.focus.focus(window, cx);

@@ -101,9 +101,8 @@ impl Ned {
         let detail = detail.replace('*', "");
         row(key, p)
             .child(self.note_icon(id, p.muted, p))
-            .child(note.title.clone())
-            .child(div().flex_1())
-            .child(div().text_sm().text_color(p.muted).child(detail))
+            .child(div().flex_1().min_w_0().truncate().child(note.title.clone()))
+            .child(div().flex_none().max_w(relative(0.5)).truncate().text_sm().text_color(p.muted).child(detail))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.modifiers().platform { this.open_popup(id, cx) } else { this.open(id, cx) }
             }))
@@ -227,7 +226,7 @@ impl Ned {
             body = body.child(
                 row(("change", i), p)
                     .child(div().w(rems(18./14.)).text_color(color).child(code.replace("??", "U")))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(name))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(super::hint(tick, if staged { "Unstage" } else { "Stage" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &found {
@@ -243,7 +242,7 @@ impl Ned {
     fn commit_foot(&self, p: Palette, cx: &mut Context<Self>) -> Div {
         let last = self.git.log.first().map(|c| c.subject.clone()).unwrap_or_default();
         let status = &self.git.status;
-        let commit = if status.staged.is_empty() { "Commit All  ⌥⌘S" } else { "Commit Staged  ⌥⌘S" };
+        let commit = if status.staged.is_empty() { "Commit All" } else { "Commit Staged" };
         let push = if self.pushing {
             "Pushing…".to_string()
         } else {
@@ -272,9 +271,9 @@ impl Ned {
             .child(
                 div().flex().flex_col().bg(p.editor).border_t_1().border_color(p.border)
                     .child(div().px_1().pt_1().min_h(rems(64./13.)).child(Input::new(&self.commit_message).appearance(false)))
-                    .child(div().flex().justify_end().px_1p5().pb_1p5().child(button("commit", p).child(commit).on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
+                    .child(div().flex().justify_end().px_1p5().pb_1p5().child(super::hint(button("commit", p), "Enter in the message box does this too").child(commit).on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
             )
-            .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_sm().text_color(p.muted).overflow_hidden().whitespace_nowrap().child(last))
+            .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_sm().text_color(p.muted).child(div().min_w_0().truncate().child(last)))
     }
 
     fn git_history(&self, scope: Scope, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -287,11 +286,13 @@ impl Ned {
             body = body.child(
                 row(("commit-row", i), p)
                     .child(icon(IconName::GitCommitHorizontal, p.muted))
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(commit.subject.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(commit.subject.clone()))
                     .child(div().flex_none().text_sm().text_color(p.muted).child(commit.when.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(path) = &path {
-                            this.open_diff(path.clone(), rev.clone(), cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        match &path {
+                            Some(path) => this.open_diff(path.clone(), rev.clone(), cx),
+                            // The git graph shows the files of a commit.
+                            None => this.pick_commit(rev.clone(), window, cx),
                         }
                     })),
             );

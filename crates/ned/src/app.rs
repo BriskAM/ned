@@ -151,6 +151,10 @@ pub struct Ned {
     pub told: bool,
     /// The scenes show as a grid of who is where, not as stages.
     pub grid: bool,
+    /// Where the buttons of the title bar are, so that each list opens under its own.
+    pub anchors: std::rc::Rc<std::cell::RefCell<Vec<(ViewMenu, Bounds<Pixels>)>>>,
+    /// How far down the list of filters opens.
+    pub menu_at: Pixels,
     /// Which title bar menu is open: the timeline or the chapter.
     pub view_menu: Option<ViewMenu>,
     /// Every chapter of the current timeline, also those after the view.
@@ -314,6 +318,11 @@ impl Ned {
                 InputEvent::PressEnter { secondary, .. } => this.accept_search(*secondary, window, cx),
                 _ => {}
             }),
+            cx.subscribe_in(&commit_message, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.commit(window, cx);
+                }
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 crate::theme::apply(cx);
                 this.theme_terminal(cx);
@@ -343,6 +352,8 @@ impl Ned {
             told: false,
             grid: false,
             view_menu: None,
+            anchors: Default::default(),
+            menu_at: px(0.),
             show_left: true,
             show_right: true,
             show_bottom: true,
@@ -717,12 +728,12 @@ impl Ned {
                 self.forget_pages();
                 self.map_images.borrow_mut().clear();
                 self.popups.clear();
-                // Tabs for notes that this view does not have are closed.
+                // A tab stays while its file does, so that it is there again when
+                // you leave the view of one chapter or timeline.
                 let world = &self.world;
                 let here = |tab: &Tab| match tab {
-                    Tab::Note(path) | Tab::Diff { path, .. } => world.find_path(path).is_some(),
-                    Tab::Asset(path) => world.assets.iter().any(|a| a.path == *path),
-                    Tab::File(path) => path.exists(),
+                    Tab::Note(path) | Tab::Diff { path, .. } => path.exists() || world.find_path(path).is_some(),
+                    Tab::Asset(path) | Tab::File(path) => path.exists(),
                 };
                 let below = self.dock.get(self.dock_on).cloned();
                 self.dock.retain(|t| !matches!(t, DockTab::Doc(tab) if !here(tab)));
@@ -736,7 +747,7 @@ impl Ned {
                 }
                 self.refresh_git(cx);
             }
-            Err(error) => self.git.error = Some(format!("{error:#}")),
+            Err(error) => self.say(format!("{error:#}"), cx),
         }
         self.view_menu = None;
         cx.notify();
@@ -1248,9 +1259,7 @@ impl Ned {
     /// Puts the changes aside, or brings the last ones back.
     pub fn stash(&mut self, pop: bool, cx: &mut Context<Self>) {
         if !self.unsaved().is_empty() {
-            self.git.error = Some("Save your files first.".into());
-            cx.notify();
-            return;
+            return self.say("Save your files first.", cx);
         }
         let root = &self.world.root;
         let result = if pop { git::stash_pop(root) } else { git::snapshot(root).and_then(|_| git::stash(root)) };
@@ -1372,7 +1381,7 @@ impl Ned {
         let Some(id) = self.noting.as_ref().and_then(|p| self.world.find_path(p)) else { return };
         if !line.is_empty() {
             if let Err(error) = self.world.add_note(id, &line) {
-                self.git.error = Some(format!("Cannot save the note: {error}"));
+                self.say(format!("Cannot save the note: {error}"), cx);
             }
         }
         self.note_input.update(cx, |input, cx| input.set_value("", window, cx));

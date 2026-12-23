@@ -194,7 +194,7 @@ impl Ned {
                 doc.saved = doc.text.clone();
                 doc.stale = false;
             }
-            Err(error) => self.git.error = Some(format!("Cannot save {}: {error}", path.display())),
+            Err(error) => self.say(format!("Cannot save {}: {error}", path.display()), cx),
         }
         cx.notify();
         !self.dirty(path)
@@ -472,12 +472,12 @@ impl Ned {
                 this.row_menu = Some((menu_for.clone(), event.position));
                 cx.notify();
             }))
-            .pl(rems((8. + depth as f32 * 12.) / 14.))
-            .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.hover).border_1().border_color(p.accent))
+            .pl(rems(0.5 + depth as f32 * 0.875))
+            .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.active))
             // A guide line for each folder that this row is in.
-            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
+            .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems(0.875 + d as f32 * 0.875)).w(px(1.)).bg(p.border)))
             .child(self.path_icon(&path, glyph, p.muted, p))
-            .child(name)
+            .child(div().min_w_0().truncate().child(name))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if path == this.world.root {
                 } else if dir {

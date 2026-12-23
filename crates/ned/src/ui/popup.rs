@@ -1,6 +1,6 @@
 //! Small floating windows. A link opens one, and a link in it opens the next.
 
-use super::{icon, icon_button, kind_icon};
+use super::icon_button;
 use crate::app::{Ned, Tab};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -60,23 +60,10 @@ impl Ned {
         let width = (WIDTH * self.ui_scale).min(f32::from(self.viewport.width) - 40.);
         let mut out = Vec::new();
         for (i, popup) in self.popups.iter().enumerate() {
-            let (title, glyph, colour) = match &popup.tab {
-                Tab::Note(path) => {
-                    let Some(id) = self.world.find_path(path) else { continue };
-                    let note = self.world.note(id);
-                    (note.title.clone(), kind_icon(note.kind), p.kind(note.kind))
-                }
-                Tab::Asset(path) => {
-                    let glyph = match ned_core::Media::of(path) {
-                        Some(ned_core::Media::Audio) => IconName::AudioLines,
-                        Some(ned_core::Media::Video) => IconName::Film,
-                        _ => IconName::Image,
-                    };
-                    (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), glyph, p.muted)
-                }
-                Tab::File(path) => (path.file_name().unwrap_or_default().to_string_lossy().into_owned(), IconName::File, p.muted),
-                Tab::Diff { .. } => continue,
-            };
+            if matches!(&popup.tab, Tab::Note(path) if self.world.find_path(path).is_none()) {
+                continue;
+            }
+            let title = self.tab_title(&popup.tab);
             let head = div()
                 .id(("popup-head", i))
                 .flex()
@@ -98,8 +85,8 @@ impl Ned {
                     this.popup_drag = Some(grab);
                     cx.notify();
                 }))
-                .child(icon(glyph, colour))
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(title))
+                .child(self.tab_icon(&popup.tab, p.muted, p))
+                .child(div().flex_1().min_w_0().truncate().child(title))
                 .when(matches!(&popup.tab, Tab::Note(path) | Tab::File(path) if self.dirty(path)), |d| d.child(div().flex_none().size(rems(6./14.)).rounded_full().bg(p.yellow)))
                 .child(super::hint_key(icon_button(("popup-tab", i), IconName::Maximize2, false, p), "Open in a tab", crate::PopupToTab).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.popup_to_tab(i, cx))))
                 .child(super::hint_key(icon_button(("popup-close", i), IconName::X, false, p), "Close", crate::Dismiss).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, window, cx| this.ask_close_popup(i, window, cx))));

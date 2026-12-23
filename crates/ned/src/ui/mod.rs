@@ -66,7 +66,8 @@ pub fn panel_tab(id: impl Into<ElementId>, label: &'static str, on: bool, p: Pal
         .h_full()
         .items_center()
         .justify_center()
-        .px_6()
+        .min_w_0()
+        .px_2()
         .text_size(rems(1.))
         .border_r_1()
         .border_color(p.border)
@@ -226,7 +227,9 @@ impl Ned {
                 .child(
                     hint_key(chip("title-project", self.view_menu == Some(ViewMenu::Project), p), "Projects and worktrees", crate::PickProject)
                         .text_color(if self.view_menu == Some(ViewMenu::Project) { p.accent } else { p.text })
-                        .child(world)
+                        .relative()
+                        .child(self.anchor(ViewMenu::Project))
+                        .child(div().max_w(rems(240. / 13.)).truncate().child(world))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Project, window, cx))),
                 )
@@ -234,7 +237,9 @@ impl Ned {
                     hint_key(chip("title-branch", self.view_menu == Some(ViewMenu::Branch), p), "Branches", crate::PickBranch)
                         .when(self.view_menu == Some(ViewMenu::Branch), |d| d.text_color(p.accent))
                         .child(icon(IconName::GitBranch, p.muted))
-                        .child(self.git.status.branch.clone())
+                        .relative()
+                        .child(self.anchor(ViewMenu::Branch))
+                        .child(div().max_w(rems(240. / 13.)).truncate().child(if self.git.status.branch.is_empty() { "No git".to_string() } else { self.git.status.branch.clone() }))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Branch, window, cx))),
                 )
@@ -242,12 +247,30 @@ impl Ned {
                 .child(div().flex_1())
                 .child(
                     hint_key(icon_button("title-theme", IconName::Palette, self.view_menu == Some(ViewMenu::Theme), p), "Theme", crate::PickTheme)
+                        .relative()
+                        .child(self.anchor(ViewMenu::Theme))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Theme, window, cx))),
                 )
                 .child(hint_key(icon_button("title-settings", IconName::Settings, self.settings_open, p), "Settings", crate::OpenSettings).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)))
                 .child(hint_key(icon_button("title-search", IconName::Search, false, p), "Search", crate::Search).on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
         )
+    }
+
+    /// Keeps the place of a title bar button for the list that drops from it.
+    fn anchor(&self, which: ViewMenu) -> impl IntoElement + use<> {
+        let anchors = self.anchors.clone();
+        canvas(
+            move |at, _, _| {
+                let mut anchors = anchors.borrow_mut();
+                anchors.retain(|a| a.0 != which);
+                anchors.push((which, at));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
     }
 
     /// The two choices of what to read: the timeline, and how far.
@@ -261,10 +284,15 @@ impl Ned {
             (ViewMenu::AsOf, as_of, view.as_of.is_some(), IconName::BookOpen),
         ] {
             row = row.child(
-                hint(chip(("view", usize::from(menu == ViewMenu::Timeline)), self.view_menu == Some(menu), p), if menu == ViewMenu::Timeline { "Which timeline to read" } else { "Read only up to a chapter" })
+                match menu {
+                    ViewMenu::Timeline => hint_key(chip("view-timeline", self.view_menu == Some(menu), p), "Which timeline to read", crate::PickTimeline),
+                    _ => hint_key(chip("view-chapter", self.view_menu == Some(menu), p), "Read only up to a chapter", crate::PickChapter),
+                }
+                    .relative()
+                    .child(self.anchor(menu))
                     .when(changed, |d| d.text_color(p.yellow))
                     .child(icon(name, if changed { p.yellow } else { p.muted }))
-                    .child(label)
+                    .child(div().max_w(rems(280. / 13.)).truncate().child(label))
                     .child(icon(IconName::ChevronDown, p.muted))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| this.pick(menu, window, cx))),
@@ -354,12 +382,12 @@ impl Ned {
             })));
         }
         let problems = self.world.checks.len();
-        let notice = self.notice.clone().map(|n| div().pl_3().text_color(p.text).child(n));
+        let notice = self.notice.clone().map(|n| div().pl_3().min_w_0().truncate().text_color(p.text).child(n));
         bar = bar.children(notice);
         bar = bar.child(div().flex_1()).child(
             hint(chip("problems", false, p), "Show the checks")
                 .child(icon(IconName::TriangleAlert, if problems > 0 { p.yellow } else { p.muted }))
-                .child(format!("{} notes · {problems} checks", self.world.notes.len()))
+                .child(format!("{} notes · {problems} {}", self.world.notes.len(), if problems == 1 { "check" } else { "checks" }))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_right = true;
                     this.right_mode = crate::app::RightMode::Links;

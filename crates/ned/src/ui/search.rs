@@ -5,7 +5,9 @@ use crate::app::{Hit, Ned};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -168,13 +170,11 @@ impl Ned {
                 .items_center()
                 .gap_3()
                 .px_4()
-                .py_2()
-                .border_t_1()
-                .border_color(p.border)
+                .py_1p5()
                 .child(div().flex().flex_col().flex_1().min_w_0().child(name).child(div().text_sm().text_color(p.muted).child(about)))
                 .child(control)
         };
-        let section = |name: &'static str| div().px_4().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).border_t_1().border_color(p.border).child(name);
+        let section = |name: &'static str| div().px_4().pt_3().pb_1().mt_2().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).border_t_1().border_color(p.border).child(name);
         let stepper = |id: usize, value: String, step: fn(&mut Ned, bool, &mut Window, &mut Context<Ned>), cx: &mut Context<Self>| {
             let side = |up: bool, cx: &mut Context<Self>| {
                 icon_button(("step", id * 2 + usize::from(up)), if up { IconName::Plus } else { IconName::Minus }, false, p).on_click(cx.listener(move |this, _, window, cx| step(this, up, window, cx)))
@@ -183,12 +183,11 @@ impl Ned {
         };
         let options = self.options;
         let switch = |id: usize, on: bool, flip: fn(&mut crate::settings::Options), cx: &mut Context<Self>| {
-            button(("switch", id), p)
-                .w(rems(44. / 14.))
-                .when(on, |d| d.bg(p.active))
-                .when(!on, |d| d.text_color(p.muted))
-                .child(if on { "On" } else { "Off" })
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Switch::new(("switch", id))
+                .checked(on)
+                .small()
+                .color(p.accent)
+                .on_click(cx.listener(move |this, _: &bool, _, cx| {
                     let mut next = this.options;
                     flip(&mut next);
                     this.set_options(next, cx);
@@ -211,7 +210,7 @@ impl Ned {
             .id("settings")
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
-                div().flex().items_center().px_4().py_2().child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Settings")).child(icon_button("settings-close", IconName::X, false, p).on_click(cx.listener(|this, _, _, cx| {
+                div().flex().items_center().pl_4().pr_3().pt_2().child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child("Settings")).child(icon_button("settings-close", IconName::X, false, p).on_click(cx.listener(|this, _, _, cx| {
                     this.settings_open = false;
                     this.sync_terminal(cx);
                     cx.notify();
@@ -219,14 +218,15 @@ impl Ned {
             )
             .child(section("Look"))
             .child(setting("Theme", "Your own themes go in the themes folder.".into(), theme))
-            .child(setting("Text size", "Notes, files and the terminal.".into(), stepper(0, text_size, |this, up, _, cx| this.zoom(if up { 1.3 } else { 1. / 1.3 }, cx), cx)))
+            .child(setting("Text size", "Notes and files.".into(), stepper(0, text_size, |this, up, _, cx| this.zoom_text(if up { 1.3 } else { 1. / 1.3 }, cx), cx)))
             .child(setting("Interface size", "Panels, tabs and buttons.".into(), stepper(1, ui_size, |this, up, window, cx| this.zoom_ui(if up { 0.1 } else { -0.1 }, window, cx), cx)))
             .child(section("Work"))
             .child(setting("Reopen tabs", "Start with the tabs that were open last.".into(), switch(0, options.restore, |o| o.restore = !o.restore, cx)))
             .child(setting("Automatic checkpoints", "Keep a hidden commit when files change.".into(), switch(1, options.checkpoints, |o| o.checkpoints = !o.checkpoints, cx)))
             .child(section("Search"))
             .child(setting("Remember searches", "Put what you use often first. Never stored in the world.".into(), switch(2, options.remember, |o| o.remember = !o.remember, cx)))
-            .child(setting("Search history", kept, clear));
+            .child(setting("Search history", kept, clear))
+            .child(div().h_2());
         shade("settings-shade")
             .on_click(cx.listener(|this, _, _, cx| {
                 this.settings_open = false;

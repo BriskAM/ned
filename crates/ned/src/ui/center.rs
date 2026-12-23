@@ -230,7 +230,15 @@ impl Ned {
             }
             Tab::Note(path) => match self.world.find_path(path) {
                 Some(id) => self.note_body(slot, id, p, cx),
-                None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
+                None => {
+                    let view = &self.world.view;
+                    let why = match (&view.as_of, &view.alternate) {
+                        (Some(chapter), _) => format!("The reader does not know this yet at the end of {chapter}."),
+                        (None, Some(name)) => format!("This is not in {name}."),
+                        _ => "This note is gone.".to_string(),
+                    };
+                    div().size_full().flex().items_center().justify_center().text_color(p.muted).child(why).into_any_element()
+                }
             },
             Tab::Asset(path) => self.asset_view(slot, path, p, cx),
             Tab::File(path) => self.file_view(slot, path, p, cx),
