@@ -5,6 +5,7 @@ pub mod assets;
 pub mod fold;
 pub mod front;
 pub mod git;
+pub mod lanes;
 pub mod md;
 pub mod names;
 pub mod templates;

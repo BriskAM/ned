@@ -266,6 +266,7 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
                     "bottom" => {
                         let tab = match value {
                             "timeline" => BottomTab::Timeline,
+                            "graph" => BottomTab::GitGraph,
                             "travel" => BottomTab::Travel,
                             "assets" => BottomTab::Assets,
                             "scenes" => BottomTab::Scenes,

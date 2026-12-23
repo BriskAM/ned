@@ -27,6 +27,7 @@ This is an early prototype.
 - ⌘K searches the names of all files too, and ned opens your last folder.
 - Two zoom levels, one for the text and one for the rest of the window.
 - Pickers in the title bar for folders, worktrees and branches. A git panel with Changes and History, staging, stash and push.
+- A git graph, and a timeline drawn the same way, with a lane for each plot.
 - Themes: One, macOS Classic and Dracula, or one that follows the system. Put your own theme files in `~/Library/Application Support/ned/themes/`.
 
 ## Run it

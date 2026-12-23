@@ -1,33 +1,11 @@
 //! The bottom panel: terminal, timeline and travel times.
 
-use super::{caption, chip, row};
+use super::{caption, chip, lanes, row};
 use crate::app::{BottomTab, Ned};
 use crate::theme::Palette;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use ned_core::{Id, Kind, travel};
-
-/// One line of the timeline: when, a dot on the rail, what, and who.
-fn moment(id: impl Into<ElementId>, when: String, what: String, who: String, scene: bool, p: Palette) -> Stateful<Div> {
-    let dot = div().size(rems(7./14.)).rounded_full().border_1().border_color(if scene { p.accent } else { p.muted }).bg(if scene { p.editor } else { p.muted });
-    row(id, p)
-        .gap_3()
-        .child(div().flex_none().w(rems(150./14.)).flex().justify_end().text_xs().text_color(p.muted).child(when))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .flex_none()
-                .w(rems(9./14.))
-                .h_full()
-                .items_center()
-                .justify_center()
-                .child(div().absolute().top_0().bottom_0().left(rems(4./14.)).w(px(1.)).bg(p.border))
-                .child(div().relative().child(dot)),
-        )
-        .child(div().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().child(what))
-        .child(div().min_w_0().overflow_hidden().text_ellipsis().text_xs().text_color(p.muted).child(who))
-}
 
 pub(super) fn hours(value: f64) -> String {
     let minutes = (value * 60.0).round() as u64;
@@ -40,8 +18,8 @@ pub(super) fn hours(value: f64) -> String {
 
 impl Ned {
     pub(super) fn bottom_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut tabs = div().flex().flex_none().h(rems(super::HEAD)).text_xs();
-        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
+        let mut tabs = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
+        for (tab, label) in [(BottomTab::Terminal, "Terminal"), (BottomTab::Timeline, "Timeline"), (BottomTab::GitGraph, "Git graph"), (BottomTab::Scenes, "Scenes"), (BottomTab::Travel, "Travel"), (BottomTab::Assets, "Assets")] {
             tabs = tabs.child(super::panel_tab(label, label, self.bottom == tab, p).on_click(cx.listener(move |this, _, window, cx| this.set_bottom(tab, window, cx))));
         }
         let tabs = tabs.bg(p.panel).child(div().flex_1().h_full().border_b_1().border_color(p.border));
@@ -51,6 +29,7 @@ impl Ned {
                 None => div().p_3().text_color(p.muted).child(self.terminal_error.clone().unwrap_or_else(|| "The terminal is off.".into())).into_any_element(),
             },
             BottomTab::Timeline => self.timeline(p, cx).into_any_element(),
+            BottomTab::GitGraph => self.git_graph(p, cx).into_any_element(),
             BottomTab::Travel => self.travel(p, cx).into_any_element(),
             BottomTab::Scenes => self.scene_panel(p, cx).into_any_element(),
             BottomTab::Assets => self.asset_panel(p, cx).into_any_element(),
@@ -78,8 +57,8 @@ impl Ned {
             Some(day) if !text.contains(day) => format!("{day}, {text}"),
             _ => text.to_string(),
         };
-        // (sort key, when, what, who, is a scene, note to open)
-        let mut lines: Vec<(i64, String, String, String, bool, Id)> = Vec::new();
+        // (sort key, when, what, who, plot, note to open)
+        let mut lines: Vec<(i64, String, String, String, Option<Id>, Id)> = Vec::new();
         for scene in &self.world.scenes {
             let Some(chapter) = scene.chapter else { continue };
             if here.is_some_and(|id| chapter != id && scene.place != Some(id) && !scene.people.contains(&id) && !scene.plots.contains(&id)) {
@@ -92,7 +71,7 @@ impl Ned {
             if self.told {
                 who = format!("{}  ·  {who}", scene.date);
             }
-            lines.push((at, when, scene.name.clone(), who, true, chapter));
+            lines.push((at, when, scene.name.clone(), who, scene.plots.first().copied(), chapter));
         }
         if self.told {
             // Chapters are in file order, and scenes in the order of their table.
@@ -103,12 +82,12 @@ impl Ned {
                     continue;
                 }
                 let at = cal.order(&event.date).saturating_mul(1440);
-                lines.push((at, dated(&event.date), event.text.clone(), names(&event.who, event.place), false, event.note));
+                lines.push((at, dated(&event.date), event.text.clone(), names(&event.who, event.place), None, event.note));
             }
             lines.sort_by_key(|l| l.0);
         }
 
-        let mut order = div().flex().flex_none().gap_0p5().px_2().py_1().text_xs();
+        let mut order = div().flex().flex_none().gap_0p5().px_2().py_1().text_sm();
         for (told, label) in [(false, "World time"), (true, "Reading order")] {
             order = order.child(chip(label, self.told == told, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.told = told;
@@ -119,11 +98,70 @@ impl Ned {
             this.timeline_here = !this.timeline_here;
             cx.notify();
         })));
-        let mut list = div().id("moments").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().px_2().pb_2();
-        for (i, (_, when, what, who, scene, note)) in lines.into_iter().enumerate() {
-            list = list.child(moment(("moment", i), when, what, who, scene, p).on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))));
+        // Each plot gets a lane that leaves the main line while it runs.
+        let drawn = ned_core::lanes::threads(&lines.iter().map(|l| l.4).collect::<Vec<_>>());
+        let width = ned_core::lanes::width(&drawn);
+        let head = lanes::head(width, &[("Description", None), ("Who and where", Some(280.)), ("When", Some(170.))], p);
+        let mut list = div().id("moments").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        for (i, ((_, when, what, who, plot, note), lane)) in lines.into_iter().zip(drawn).enumerate() {
+            let colour = lanes::colour(lane.lane, p);
+            let tag = plot.map(|plot| lanes::tag(self.world.note(plot).title.clone(), colour, p));
+            list = list.child(
+                lanes::row_of(("moment", i), &lane, width, p)
+                    .child(lanes::main_cell(tag.into_iter(), what))
+                    .child(lanes::cell(280., who, p))
+                    .child(lanes::cell(170., when, p))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))),
+            );
         }
-        div().size_full().flex().flex_col().child(order).child(list)
+        div().size_full().flex().flex_col().child(order).child(head).child(list)
+    }
+
+    fn git_graph(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.git.graph.is_empty() {
+            return div().p_3().text_color(p.muted).child("No commits");
+        }
+        let width = ned_core::lanes::width(&self.git.lanes);
+        let head = lanes::head(width, &[("Description", None), ("Date", Some(120.)), ("Author", Some(120.)), ("Commit", Some(80.))], p);
+        let mut list = div().id("commits").flex_1().min_h_0().flex().flex_col().overflow_y_scroll();
+        for (i, (commit, lane)) in self.git.graph.iter().zip(&self.git.lanes).enumerate() {
+            let colour = lanes::colour(lane.lane, p);
+            let tags = commit.refs.iter().map(|r| lanes::tag(r.clone(), colour, p)).collect::<Vec<_>>();
+            let hash = commit.hash.clone();
+            let on = self.picked_commit.as_ref().is_some_and(|(picked, _)| *picked == hash);
+            list = list.child(
+                lanes::row_of(("graph", i), lane, width, p)
+                    .when(on, |d| d.bg(p.active))
+                    .child(lanes::main_cell(tags.into_iter(), commit.subject.clone()))
+                    .child(lanes::cell(120., commit.when.clone(), p))
+                    .child(lanes::cell(120., commit.author.clone(), p))
+                    .child(lanes::cell(80., commit.hash.clone(), p))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let files = ned_core::git::commit_files(&this.world.root, &hash);
+                        this.picked_commit = Some((hash.clone(), files));
+                        cx.notify();
+                    })),
+            );
+        }
+        let table = div().flex_1().min_w_0().flex().flex_col().child(head).child(list);
+        let mut all = div().size_full().flex().child(table);
+        // The files of the chosen commit, on the right.
+        if let Some((hash, files)) = &self.picked_commit {
+            let mut detail = div().id("commit-files").flex_none().w(rems(20.)).flex().flex_col().overflow_y_scroll().border_l_1().border_color(p.border).px_1();
+            detail = detail.child(caption(format!("Changed in {hash}"), p));
+            for (i, path) in files.iter().enumerate() {
+                // Git gives paths from the top of the repository.
+                let found = self.world.notes.iter().find(|n| n.path.ends_with(path)).map(|n| n.path.clone()).or_else(|| Some(self.world.root.join(path)).filter(|p| p.is_file()));
+                let rev = hash.clone();
+                detail = detail.child(row(("commit-file", i), p).child(path.clone()).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(found) = &found {
+                        this.open_diff(found.clone(), format!("{rev}~1"), cx);
+                    }
+                })));
+            }
+            all = all.child(detail);
+        }
+        all
     }
 
     /// The place that travel starts from: the chosen one, or the open note.
@@ -146,7 +184,7 @@ impl Ned {
         let start = travel::routed_place(&self.world, routes, from);
         let places: Vec<Id> = self.world.notes.iter().filter(|n| n.kind == Kind::Place && routes.iter().any(|r| r.from == n.id || r.to == n.id)).map(|n| n.id).collect();
 
-        let mut head = div().flex().flex_none().flex_wrap().items_center().gap_1().px_2().py_1().text_xs().child(div().text_color(p.muted).child("From"));
+        let mut head = div().flex().flex_none().flex_wrap().items_center().gap_1().px_2().py_1().text_sm().child(div().text_color(p.muted).child("From"));
         for (i, &place) in places.iter().take(40).enumerate() {
             let path = self.world.note(place).path.clone();
             head = head.child(chip(("from", i), place == start, p).child(self.world.note(place).title.clone()).on_click(cx.listener(move |this, _, _, cx| {
@@ -169,7 +207,7 @@ impl Ned {
 
         let cell = || div().flex_none().w(rems(110./14.));
         let mut table = div().id("travel-table").flex_1().min_w_0().flex().flex_col().overflow_y_scroll().px_1();
-        let mut header = div().flex().gap_1p5().px_2().text_xs().text_color(p.muted).child(div().flex_none().w(rems(160./14.)).child("To"));
+        let mut header = div().flex().gap_1p5().px_2().text_sm().text_color(p.muted).child(div().flex_none().w(rems(160./14.)).child("To"));
         for mode in modes {
             header = header.child(cell().child(mode.name.clone()));
         }
@@ -206,7 +244,7 @@ impl Ned {
                             .px_2()
                             .py_0p5()
                             .child(format!("{} → {}", self.world.note(leg.from).title, self.world.note(leg.to).title))
-                            .child(div().text_xs().text_color(p.muted).child(if leg.km > 0. { format!("{} · {} km · {}", leg.mode, leg.km, hours(leg.hours)) } else { format!("{} · {}", leg.mode, hours(leg.hours)) })),
+                            .child(div().text_sm().text_color(p.muted).child(if leg.km > 0. { format!("{} · {} km · {}", leg.mode, leg.km, hours(leg.hours)) } else { format!("{} · {}", leg.mode, hours(leg.hours)) })),
                     );
                 }
             }

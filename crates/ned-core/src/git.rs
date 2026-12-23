@@ -101,6 +101,45 @@ pub fn log(dir: &Path, path: Option<&Path>) -> Result<Vec<Commit>> {
         .collect())
 }
 
+/// One commit of the graph.
+#[derive(Debug, Clone)]
+pub struct Node {
+    pub hash: String,
+    pub parents: Vec<String>,
+    /// Branches and tags that point here.
+    pub refs: Vec<String>,
+    pub author: String,
+    pub when: String,
+    pub subject: String,
+}
+
+/// The commits of every branch and tag, children before parents. Stashes and
+/// automatic checkpoints are left out.
+pub fn graph(dir: &Path, most: usize) -> Result<Vec<Node>> {
+    let count = most.to_string();
+    let format = "--format=%h%x09%p%x09%D%x09%an%x09%cr%x09%s";
+    let text = run(dir, &["log", "--date-order", "-n", &count, format, "HEAD", "--branches", "--remotes", "--tags"])?;
+    Ok(text
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.splitn(6, '\t');
+            Some(Node {
+                hash: p.next()?.into(),
+                parents: p.next()?.split_whitespace().map(str::to_string).collect(),
+                refs: p.next()?.split(", ").filter(|r| !r.is_empty()).map(|r| r.trim_start_matches("HEAD -> ").to_string()).collect(),
+                author: p.next()?.into(),
+                when: p.next()?.into(),
+                subject: p.next()?.into(),
+            })
+        })
+        .collect())
+}
+
+/// The files that a commit changed.
+pub fn commit_files(dir: &Path, rev: &str) -> Vec<String> {
+    run(dir, &["show", "--name-only", "--format=", "-m", "--first-parent", rev]).map(|t| t.lines().filter(|l| !l.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+}
+
 /// A word diff of one file: since `rev`, with `[-old-]` and `{+new+}` marks.
 pub fn word_diff(dir: &Path, rev: &str, path: &Path) -> Result<String> {
     let file = path.to_string_lossy();

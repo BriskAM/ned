@@ -52,7 +52,7 @@ impl Render for Peek {
             .border_color(p.border)
             .rounded_lg()
             .shadow_lg()
-            .child(div().flex().justify_between().child(div().font_weight(FontWeight::SEMIBOLD).child(self.title.clone())).child(div().text_xs().text_color(p.muted).child(self.kind.clone())));
+            .child(div().flex().justify_between().child(div().font_weight(FontWeight::SEMIBOLD).child(self.title.clone())).child(div().text_sm().text_color(p.muted).child(self.kind.clone())));
         for line in &self.lines {
             card = card.child(div().text_color(p.muted).child(line.clone()));
         }
@@ -120,7 +120,7 @@ impl Ned {
         let pane = &self.panes[index];
         let focused = self.focused == index;
 
-        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_xs();
+        let mut tabs = div().id(("tabs", index)).flex().flex_none().h(rems(super::HEAD)).overflow_x_scroll().track_scroll(&self.tab_scroll[index]).bg(p.panel).text_sm();
         let arrow = |name: &'static str, glyph, back: bool, can: bool, cx: &mut Context<Self>| {
             super::hint(icon_button((name, index), glyph, false, p), if back { "Back  ⌘[" } else { "Forward  ⌘]" })
                 .when(!can, |d| d.opacity(0.4))
@@ -206,7 +206,7 @@ impl Ned {
                     .overflow_y_scroll()
                     .px_8()
                     .py_4()
-                    .child(div().flex().pb_3().text_xs().child(restore))
+                    .child(div().flex().pb_3().text_sm().child(restore))
                     .child(super::right::diff_text(text, p))
                     .into_any_element()
             }
@@ -240,7 +240,7 @@ impl Ned {
                     .h(rems(super::HEAD))
                     .pl_3()
                     .pr_1p5()
-                    .text_xs()
+                    .text_sm()
                     .text_color(p.muted)
                     .border_b_1()
                     .border_color(p.border)
@@ -421,7 +421,7 @@ impl Ned {
         if residents.is_empty() {
             return None;
         }
-        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_3().text_xs().child(div().text_color(p.muted).child("People here"));
+        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_3().text_sm().child(div().text_color(p.muted).child("People here"));
         for (i, r) in residents.into_iter().enumerate() {
             let person = r.person;
             line = line.child(
@@ -446,7 +446,7 @@ impl Ned {
         if changes.is_empty() {
             return None;
         }
-        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_2().text_xs().child(div().text_color(p.muted).child("Changes"));
+        let mut line = div().flex().flex_none().flex_wrap().items_center().gap_x_3().px_8().pt_2().text_sm().child(div().text_color(p.muted).child("Changes"));
         for (chapter, change) in changes {
             line = line.child(
                 div()

@@ -77,6 +77,7 @@ pub enum Scope {
 pub enum BottomTab {
     Terminal,
     Timeline,
+    GitGraph,
     Scenes,
     Travel,
     Assets,
@@ -101,6 +102,8 @@ pub struct GitData {
     pub checkpoints: Vec<git::Commit>,
     pub file_checkpoints: Vec<git::Commit>,
     pub error: Option<String>,
+    pub graph: Vec<git::Node>,
+    pub lanes: Vec<ned_core::lanes::Row>,
 }
 
 pub struct Ned {
@@ -143,6 +146,8 @@ pub struct Ned {
     pub picker: Entity<InputState>,
     pub commit_message: Entity<InputState>,
     pub git: GitData,
+    /// The commit that the graph shows the files of.
+    pub picked_commit: Option<(String, Vec<String>)>,
     /// Why the last git button failed.
     pub git_note: Option<String>,
     pub pushing: bool,
@@ -289,6 +294,7 @@ impl Ned {
             selected: 0,
             commit_message,
             git: GitData::default(),
+            picked_commit: None,
             git_note: None,
             pushing: false,
             travel_from: None,
@@ -876,6 +882,9 @@ impl Ned {
                         Err(error) => data.error = Some(error.to_string()),
                     }
                     data.log = git::log(&root, None).unwrap_or_default();
+                    data.graph = git::graph(&root, 200).unwrap_or_default();
+                    let links: Vec<(&str, Vec<&str>)> = data.graph.iter().map(|c| (c.hash.as_str(), c.parents.iter().map(String::as_str).collect())).collect();
+                    data.lanes = ned_core::lanes::commits(&links);
                     data.checkpoints = git::checkpoints(&root).into_iter().take(20).collect();
                     if let Some(file) = file {
                         data.file_log = git::log(&root, Some(&file)).unwrap_or_default();

@@ -7,6 +7,7 @@ pub mod files;
 pub mod graph;
 mod left;
 pub mod map;
+mod lanes;
 mod pickers;
 pub mod popup;
 mod scenes;
@@ -49,7 +50,7 @@ pub const HEAD: f32 = 32. / 16.;
 
 /// A text button with a thin border.
 pub fn button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
-    chip(id, false, p).h(rems(22./16.)).justify_center().border_1().border_color(p.border).text_xs().text_color(p.text)
+    chip(id, false, p).h(rems(22./16.)).justify_center().border_1().border_color(p.border).text_sm().text_color(p.text)
 }
 
 /// One of the equal tabs at the head of a panel. The open one has no line under it.
@@ -60,7 +61,8 @@ pub fn panel_tab(id: impl Into<ElementId>, label: &'static str, on: bool, p: Pal
         .h_full()
         .items_center()
         .justify_center()
-        .px_3()
+        .px_4()
+        .text_size(rems(1.))
         .border_r_1()
         .border_color(p.border)
         .cursor_pointer()
@@ -89,7 +91,7 @@ pub fn row(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
 
 /// A small heading inside a panel.
 pub fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
-    div().flex_none().px_2().pt_3().pb_1().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.into())
+    div().flex_none().px_2().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.muted).child(text.into())
 }
 
 /// One small dot for each tag of a note.
@@ -120,7 +122,7 @@ fn status_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palette)
 
 /// A floating list of choices. The caller places it.
 pub fn menu(p: Palette) -> Div {
-    popover(p).absolute().w(rems(200./14.)).p_1().text_xs()
+    popover(p).absolute().w(rems(200./14.)).p_1().text_sm()
 }
 
 /// The raised card under every floating list.
@@ -166,7 +168,7 @@ impl Ned {
                 .items_center()
                 .gap_2()
                 .pr_2()
-                .text_xs()
+                .text_sm()
                 .child(
                     chip("title-project", self.view_menu == Some(ViewMenu::Project), p)
                         .text_color(if self.view_menu == Some(ViewMenu::Project) { p.accent } else { p.text })
@@ -198,7 +200,7 @@ impl Ned {
         let view = &self.world.view;
         let timeline = view.alternate.clone().unwrap_or_else(|| "Canon".into());
         let as_of = view.as_of.as_ref().map_or("All chapters".into(), |c| format!("As of {c}"));
-        let mut row = div().flex().items_center().gap_0p5().text_xs();
+        let mut row = div().flex().items_center().gap_0p5().text_sm();
         for (menu, label, changed, name) in [
             (ViewMenu::Timeline, timeline, view.alternate.is_some(), IconName::GitFork),
             (ViewMenu::AsOf, as_of, view.as_of.is_some(), IconName::BookOpen),
@@ -296,7 +298,7 @@ impl Ned {
             (Some(Kind::Plan), IconName::Waypoints),
             (Some(Kind::Event), IconName::Calendar),
         ];
-        let mut bar = div().flex().flex_none().items_center().gap_1().h(rems(HEAD)).px_2().bg(p.bar).border_t_1().border_color(p.border).text_xs();
+        let mut bar = div().flex().flex_none().items_center().gap_1().h(rems(HEAD)).px_2().bg(p.bar).border_t_1().border_color(p.border).text_sm();
         for (i, (kind, name)) in filters.into_iter().enumerate() {
             let on = self.show_left && !self.show_files && self.filter == kind;
             bar = bar.child(status_button(("filter", i), name, on, p).on_click(cx.listener(move |this, _, _, cx| {
@@ -334,7 +336,7 @@ impl Ned {
                 })));
             }
         }
-        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
+        for (tab, name) in [(BottomTab::Terminal, IconName::SquareTerminal), (BottomTab::Timeline, IconName::ChartNoAxesGantt), (BottomTab::GitGraph, IconName::GitGraph), (BottomTab::Scenes, IconName::Grid3x3), (BottomTab::Travel, IconName::Route), (BottomTab::Assets, IconName::Image)] {
             let on = self.show_bottom && self.bottom == tab;
             bar = bar.child(status_button(("bottom", tab as usize), name, on, p).on_click(cx.listener(move |this, _, window, cx| {
                 if this.show_bottom && this.bottom == tab {
@@ -371,7 +373,7 @@ impl Ned {
                             .child(icon(IconName::File, p.muted))
                             .child(name)
                             .child(div().flex_1())
-                            .child(div().text_xs().text_color(p.muted).child(folder))
+                            .child(div().text_sm().text_color(p.muted).child(folder))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.selected = i;
                                 this.accept_search(false, window, cx);
@@ -391,9 +393,9 @@ impl Ned {
                     .child(icon(kind_icon(note.kind), p.muted))
                     .child(note.title.clone())
                     .child(tag_dots(&self.world, id, p))
-                    .children(line.map(|l| div().min_w_0().overflow_hidden().text_xs().text_color(p.muted).child(l)))
+                    .children(line.map(|l| div().min_w_0().overflow_hidden().text_sm().text_color(p.muted).child(l)))
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(p.muted).child(note.kind.title()))
+                    .child(div().text_sm().text_color(p.muted).child(note.kind.title()))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.selected = i;
                         this.accept_search(false, window, cx);

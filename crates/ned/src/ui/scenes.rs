@@ -31,7 +31,7 @@ impl Ned {
     }
 
     pub(super) fn scene_panel(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut head = div().flex().flex_none().items_center().gap_0p5().px_2().py_1().text_xs();
+        let mut head = div().flex().flex_none().items_center().gap_0p5().px_2().py_1().text_sm();
         for (grid, label) in [(false, "Stages"), (true, "Grid")] {
             head = head.child(chip(label, self.grid == grid, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.grid = grid;
@@ -67,7 +67,7 @@ impl Ned {
             }
             let title = if stage.is_empty() { "no stage".to_string() } else { stage };
             let mut column = div().id(("stage", i)).flex().flex_none().flex_col().w(rems(190./14.)).overflow_y_scroll().child(
-                div().flex_none().px_2().pb_1().text_xs().text_color(p.muted).border_b_1().border_color(p.border).child(format!("{title}  {}", here.len())),
+                div().flex_none().px_2().pb_1().text_sm().text_color(p.muted).border_b_1().border_color(p.border).child(format!("{title}  {}", here.len())),
             );
             for (j, scene) in here.into_iter().enumerate() {
                 let Some(chapter) = scene.chapter else { continue };
@@ -84,8 +84,8 @@ impl Ned {
                         .cursor_pointer()
                         .hover(move |s| s.bg(p.hover))
                         .child(div().overflow_hidden().whitespace_nowrap().child(scene.name.clone()))
-                        .child(div().overflow_hidden().whitespace_nowrap().text_xs().text_color(p.muted).child(self.world.note(chapter).title.clone()))
-                        .children((!plots.is_empty()).then(|| div().overflow_hidden().whitespace_nowrap().text_xs().text_color(p.muted).child(plots.join(", "))))
+                        .child(div().overflow_hidden().whitespace_nowrap().text_sm().text_color(p.muted).child(self.world.note(chapter).title.clone()))
+                        .children((!plots.is_empty()).then(|| div().overflow_hidden().whitespace_nowrap().text_sm().text_color(p.muted).child(plots.join(", "))))
                         .on_click(cx.listener(move |this, _, _, cx| this.open(chapter, cx))),
                 );
             }
@@ -122,7 +122,7 @@ impl Ned {
 
         let name_cell = || div().flex_none().w(rems(170./14.)).overflow_hidden().whitespace_nowrap();
         let cell = || div().flex_none().w(rems(96./14.)).flex().justify_center();
-        let mut head = div().flex().flex_none().gap_1p5().px_2().text_xs().text_color(p.muted).child(name_cell());
+        let mut head = div().flex().flex_none().gap_1p5().px_2().text_sm().text_color(p.muted).child(name_cell());
         for scene in &scenes {
             head = head.child(cell().overflow_hidden().whitespace_nowrap().child(scene.name.clone()));
         }

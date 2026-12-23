@@ -113,7 +113,7 @@ impl Ned {
             .h(rems(super::HEAD))
             .pl_1p5()
             .pr_1p5()
-            .text_xs()
+            .text_sm()
             .text_color(p.muted)
             .border_b_1()
             .border_color(p.border)
@@ -242,7 +242,7 @@ impl Ned {
                     .py_1()
                     .border_b_1()
                     .border_color(p.border)
-                    .child(div().text_xs().text_color(p.muted).child(match template {
+                    .child(div().text_sm().text_color(p.muted).child(match template {
                         crate::files_ops::Naming::New(t) => format!("New {}. Enter makes it.", t.to_lowercase()),
                         crate::files_ops::Naming::Rename(_) => "New name. Enter saves it.".to_string(),
                     }))
@@ -260,7 +260,7 @@ impl Ned {
                 .child(icon(kind_icon(kind), p.muted))
                 .child(div().child(kind.title()))
                 .child(div().flex_1())
-                .child(div().text_xs().text_color(p.muted).child(count.to_string()))
+                .child(div().text_sm().text_color(p.muted).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.closed_groups.remove(&kind) {
                         this.closed_groups.insert(kind);
@@ -284,7 +284,7 @@ impl Ned {
                     .when_some(colour.as_ref(), |d, c| d.child(div().flex_none().size(rems(8./14.)).rounded_full().bg(p.named(c))))
                     .child(div().child(name.clone()))
                     .child(div().flex_1())
-                    .child(div().text_xs().text_color(p.muted).child(count.to_string()))
+                    .child(div().text_sm().text_color(p.muted).child(count.to_string()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.closed_sections.remove(&key) {
                             this.closed_sections.insert(key.clone());
@@ -299,7 +299,7 @@ impl Ned {
                     .pl_10()
                     .child(icon(kind_icon(other.kind), p.muted))
                     .child(other.title.clone())
-                    .when(label != "link" && label != "named", |d| d.child(div().text_xs().text_color(p.muted).child(label.clone())))
+                    .when(label != "link" && label != "named", |d| d.child(div().text_sm().text_color(p.muted).child(label.clone())))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         if event.modifiers().platform { this.open_popup(to, cx) } else { this.open(to, cx) }
                     }))
@@ -309,7 +309,7 @@ impl Ned {
                 let note = event.note;
                 row(("item", i), p)
                     .pl_7()
-                    .child(div().flex_none().text_xs().text_color(p.muted).child(event.date.clone()))
+                    .child(div().flex_none().text_sm().text_color(p.muted).child(event.date.clone()))
                     .child(event.text.clone())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open(note, cx);

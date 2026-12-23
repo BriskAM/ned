@@ -81,7 +81,7 @@ impl Ned {
             .take(MOST)
             .cloned()
             .collect();
-        let mut bar = div().flex().flex_none().items_center().gap_0p5().px_2().py_1().text_xs();
+        let mut bar = div().flex().flex_none().items_center().gap_0p5().px_2().py_1().text_sm();
         for (media, label) in [(None, "All"), (Some(Media::Image), "Images"), (Some(Media::Audio), "Audio"), (Some(Media::Video), "Video")] {
             bar = bar.child(chip(label, self.media == media, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.media = media;
@@ -116,7 +116,7 @@ impl Ned {
         let Some(asset) = self.world.assets.iter().find(|a| a.path == *path) else {
             return div().p_8().text_color(p.muted).child("This file is gone.").into_any_element();
         };
-        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(super::HEAD)).px_3().text_xs().child(icon(media_icon(asset.media), p.muted)).child(name(path));
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(super::HEAD)).px_3().text_sm().child(icon(media_icon(asset.media), p.muted)).child(name(path));
         if let Some(note) = asset.note {
             bar = bar.child(chip(("owner", slot), false, p).child(self.world.note(note).title.clone()).on_click(cx.listener(move |this, _, _, cx| this.open_popup(note, cx))));
         }

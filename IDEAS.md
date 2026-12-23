@@ -88,3 +88,5 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Themes: One, macOS Classic, Dracula and your own files | done |
 | Zed-like pickers, git panel, fonts and Markdown layout | done |
 | Stage one file, stash and push from the git panel | done |
+| Git graph, and a timeline that looks like it | done |
+| Links in a soft white, underlined only on hover | done |

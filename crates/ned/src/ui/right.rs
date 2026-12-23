@@ -55,7 +55,7 @@ pub fn diff_text(text: &str, p: Palette) -> Div {
 impl Ned {
     pub(super) fn right(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         // Two equal tabs, then the scope on its own line.
-        let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_xs();
+        let mut head = div().flex().flex_none().h(rems(super::HEAD)).text_sm();
         for (mode, label) in [(RightMode::Links, "Links"), (RightMode::Git, "Changes"), (RightMode::History, "History")] {
             head = head.child(panel_tab(label, label, self.right_mode == mode, p).flex_1().on_click(cx.listener(move |this, _, _, cx| {
                 this.right_mode = mode;
@@ -63,7 +63,7 @@ impl Ned {
                 cx.notify();
             })));
         }
-        let mut scopes = div().flex().flex_none().items_center().gap_0p5().h(rems(super::HEAD)).px_1p5().text_xs().border_b_1().border_color(p.border);
+        let mut scopes = div().flex().flex_none().items_center().gap_0p5().h(rems(super::HEAD)).px_1p5().text_sm().border_b_1().border_color(p.border);
         for (scope, label) in [(Scope::File, "This file"), (Scope::Project, "Project")] {
             scopes = scopes.child(chip(label, self.scope == scope, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
                 this.scope = scope;
@@ -89,7 +89,7 @@ impl Ned {
             .child(icon(kind_icon(note.kind), p.muted))
             .child(note.title.clone())
             .child(div().flex_1())
-            .child(div().text_xs().text_color(p.muted).child(detail))
+            .child(div().text_sm().text_color(p.muted).child(detail))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.modifiers().platform { this.open_popup(id, cx) } else { this.open(id, cx) }
             }))
@@ -112,7 +112,7 @@ impl Ned {
                     .cursor_pointer()
                     .hover(move |s| s.bg(p.hover))
                     .child(div().flex().items_center().gap_1p5().text_color(p.yellow).child(icon(IconName::TriangleAlert, p.yellow)).child(check.title))
-                    .child(div().text_xs().text_color(p.muted).child(check.detail))
+                    .child(div().text_sm().text_color(p.muted).child(check.detail))
                     .on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))),
             );
         }
@@ -140,7 +140,7 @@ impl Ned {
             body = body.child(self.note_row(("neighbor", i), edge.to, label, p, cx));
         }
         if more > 0 {
-            body = body.child(div().flex_none().px_2().text_xs().text_color(p.muted).child(format!("and {more} more")));
+            body = body.child(div().flex_none().px_2().text_sm().text_color(p.muted).child(format!("and {more} more")));
         }
         let seen = self.world.seen_in(id);
         if !seen.is_empty() {
@@ -161,7 +161,7 @@ impl Ned {
 
     fn git_error(&self, body: Stateful<Div>, p: Palette) -> Stateful<Div> {
         match self.git_note.as_ref().or(self.git.error.as_ref()) {
-            Some(error) => body.child(div().px_2().py_1().text_xs().text_color(p.red).child(error.clone())),
+            Some(error) => body.child(div().px_2().py_1().text_sm().text_color(p.red).child(error.clone())),
             None => body,
         }
     }
@@ -234,7 +234,7 @@ impl Ned {
                 Some(n) => format!("Push ↑{n}"),
             }
         };
-        let mut branch = div().flex().items_center().gap_1().h(rems(super::HEAD)).px_2().text_xs()
+        let mut branch = div().flex().items_center().gap_1().h(rems(super::HEAD)).px_2().text_sm()
             .child(icon(IconName::GitBranch, p.muted))
             .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(status.branch.clone()));
         if !status.changes.is_empty() {
@@ -256,7 +256,7 @@ impl Ned {
                     .child(div().px_1().pt_1().min_h(rems(64./13.)).child(Input::new(&self.commit_message).appearance(false)))
                     .child(div().flex().justify_end().px_1p5().pb_1p5().child(button("commit", p).child(commit).on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))))),
             )
-            .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_xs().text_color(p.muted).overflow_hidden().whitespace_nowrap().child(last))
+            .child(div().h(rems(super::HEAD)).flex().items_center().px_2().border_t_1().border_color(p.border).text_sm().text_color(p.muted).overflow_hidden().whitespace_nowrap().child(last))
     }
 
     fn git_history(&self, scope: Scope, body: Stateful<Div>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -270,7 +270,7 @@ impl Ned {
                 row(("commit-row", i), p)
                     .child(icon(IconName::GitCommitHorizontal, p.muted))
                     .child(div().flex_1().min_w_0().overflow_hidden().child(commit.subject.clone()))
-                    .child(div().flex_none().text_xs().text_color(p.muted).child(commit.when.clone()))
+                    .child(div().flex_none().text_sm().text_color(p.muted).child(commit.when.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(path) = &path {
                             this.open_diff(path.clone(), rev.clone(), cx);

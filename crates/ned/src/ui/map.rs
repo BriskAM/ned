@@ -307,7 +307,7 @@ impl Ned {
         }
 
         let name = |id: Id| world.note(id).title.clone();
-        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(super::HEAD)).px_3().text_xs();
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(super::HEAD)).px_3().text_sm();
         bar = match (from, target) {
             (Some(from), Some(to)) => {
                 let summary = trip.as_ref().map_or("no route".to_string(), |t| format!("{}, {} day(s)", hours(t.hours), t.days));

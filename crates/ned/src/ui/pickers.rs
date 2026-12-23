@@ -139,7 +139,7 @@ impl Ned {
         for (i, entry) in entries.into_iter().enumerate() {
             if entry.section != section {
                 section = entry.section;
-                list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_xs().text_color(p.muted).child(section));
+                list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_sm().text_color(p.muted).child(section));
             }
             let two = !entry.detail.is_empty();
             let pick = entry.pick.clone();
@@ -150,7 +150,7 @@ impl Ned {
                     .when(two, |d| d.h(rems(38./13.)))
                     .when(i == 0 && !self.picker.read(cx).value().is_empty(), |d| d.bg(p.active))
                     .child(div().flex().flex_none().w(rems(14./13.)).when(entry.chosen, |d| d.child(icon(IconName::Check, p.accent))))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(entry.title).when(two, |d| d.child(div().text_xs().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(entry.title).when(two, |d| d.child(div().text_sm().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
                     .on_click(cx.listener(move |this, _, window, cx| this.take(pick.clone(), window, cx))),
             );
         }

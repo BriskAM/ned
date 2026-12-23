@@ -368,7 +368,7 @@ impl Ned {
                 .gap_2()
                 .px_3()
                 .py_1()
-                .text_xs()
+                .text_sm()
                 .border_b_1()
                 .border_color(p.border)
                 .child(div().flex_1().text_color(p.yellow).child("Changed on disk. Your text is not saved."))
