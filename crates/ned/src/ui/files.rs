@@ -397,7 +397,7 @@ impl Ned {
                     .scrollable(true)
                     .image_source(move |uri| if uri.contains("://") { ImageSource::from(uri.clone()) } else { ImageSource::from(images.join(uri.as_ref())) })
                     .on_link_click(move |url, event, window, cx| follow(url, event.modifiers().platform, &folder, &path, &keys, window, cx));
-                let column = div().size_full().max_w(px(self.text_size * 52.)).px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view);
+                let column = div().size_full().max_w(px(self.text_size * 52.)).pr_8().pl(px(4.)).py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view);
                 div().size_full().flex().justify_center().child(column).into_any_element()
             }
             view => {

@@ -303,7 +303,8 @@ impl ParsedDocument {
                 move |ix, window, cx| {
                     let is_last = ix + 1 == blocks.len();
                     let (is_first, prev) = flow_position(&blocks, ix);
-                    blocks[ix]
+                    // ned: every block leaves a margin for the fold chevrons.
+                    gpui::div().w_full().pl(gpui::px(22.)).child(blocks[ix]
                         .render_block(
                             NodeRenderOptions {
                                 ix,
@@ -315,7 +316,7 @@ impl ParsedDocument {
                             &node_cx,
                             window,
                             cx,
-                        )
+                        ))
                         .into_any_element()
                 }
             })

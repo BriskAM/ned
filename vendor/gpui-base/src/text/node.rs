@@ -3564,6 +3564,38 @@ impl Paragraph {
     }
 }
 
+/// ned: the fold mark at the start of a heading, as its link and whether the
+/// section is closed, with the heading without it.
+fn take_fold_mark(paragraph: &Paragraph) -> (Option<(SharedString, bool)>, Option<Paragraph>) {
+    let found = paragraph.children.first().and_then(|node| {
+        let url = node.marks.iter().filter(|(range, _)| range.start == 0).find_map(|(_, mark)| mark.link.as_ref())?.url.clone();
+        url.starts_with("fold:").then(|| (url, node.text.starts_with('▸')))
+    });
+    let Some(found) = found else { return (None, None) };
+    let mut rest = paragraph.clone();
+    // The mark and the space after it.
+    let mut left = "▾ ".len();
+    for node in &mut rest.children {
+        let cut = left.min(node.text.len());
+        if cut == 0 {
+            break;
+        }
+        left -= cut;
+        node.text = node.text[cut..].to_string().into();
+        node.marks = node
+            .marks
+            .iter()
+            .map(|(range, mark)| (range.start.saturating_sub(cut)..range.end.saturating_sub(cut), mark.clone()))
+            .filter(|(range, _)| !range.is_empty())
+            .collect();
+        node.source_segments.clear();
+        node.soft_break_ranges.clear();
+    }
+    rest.children.retain(|node| !node.text.is_empty() || node.image.is_some() || node.custom.is_some());
+    rest.invalidate_render_cache();
+    (Some(found), Some(rest))
+}
+
 /// The element id of a block that needs one, from `kind` and the block's
 /// source start, which is unique across a parsed Markdown document. The HTML
 /// parser records no spans, so its blocks fall back to their index among
@@ -4732,7 +4764,35 @@ impl BlockNode {
                     text_size * HEADING_BOTTOM_GAP
                 };
 
+                // ned: a fold mark leaves the text, and becomes a quiet chevron
+                // in the left margin.
+                let (fold, unmarked) = take_fold_mark(children);
+                let children = unmarked.as_ref().unwrap_or(children);
+                let chevron = fold.map(|(url, closed)| {
+                    let handler = node_cx.link_click_handler.clone();
+                    let color = node_cx.style.muted_foreground();
+                    div()
+                        .id(SharedString::from(format!("chevron-{url}")))
+                        .absolute()
+                        .left(px(-20.))
+                        .top(top)
+                        .h(text_size * line_height)
+                        .w(px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .opacity(if closed { 1. } else { 0.45 })
+                        .hover(|s| s.opacity(1.))
+                        .child(gpui::svg().path(if closed { "icons/chevron-right.svg" } else { "icons/chevron-down.svg" }).size(px(14.)).text_color(color))
+                        .on_click(move |event, window, cx| {
+                            super::text_view::handle_link_click(&handler, url.clone(), event.clone(), window, cx);
+                        })
+                });
+
                 div()
+                    .relative()
+                    .children(chevron)
                     .pt(top)
                     .pb(bottom)
                     .whitespace_normal()

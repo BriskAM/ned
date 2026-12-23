@@ -498,7 +498,8 @@ impl Ned {
             .children(self.asset_strip(pane, id, p, cx))
             .children(self.people_line(pane, id, p, cx))
             .children(self.change_line(id, p))
-            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view));
+            // The text view keeps 22 px on its left for the fold chevrons.
+            .child(div().flex_1().min_h_0().pr_8().pl(px(4.)).py_3().text_size(px(self.text_size)).line_height(relative(1.5)).child(view));
         div().size_full().flex().justify_center().child(column)
     }
 }
