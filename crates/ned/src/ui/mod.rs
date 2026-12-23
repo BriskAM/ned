@@ -135,6 +135,13 @@ impl Ned {
                 .child(self.view_switch(p, cx))
                 .child(div().flex_1())
                 .child(
+                    chip("title-theme", self.view_menu == Some(ViewMenu::Theme), p)
+                        .child(icon(IconName::Palette, p.muted))
+                        .child("Theme")
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_theme(cx))),
+                )
+                .child(
                     chip("title-search", false, p)
                         .child(icon(IconName::Search, p.muted))
                         .child("Search  ⌘K")
@@ -169,10 +176,14 @@ impl Ned {
         row
     }
 
-    fn view_choices(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn view_choices(&self, which: ViewMenu, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        if which == ViewMenu::Theme {
+            return self.theme_choices(p, cx).into_any_element();
+        }
         let view = self.world.view.clone();
         // The chapter list comes from the whole story, not from the view.
         let choices: Vec<(String, View)> = match which {
+            ViewMenu::Theme => Vec::new(),
             ViewMenu::Timeline => std::iter::once(None)
                 .chain(self.world.alternates.iter().cloned().map(Some))
                 .map(|a| (a.clone().unwrap_or_else(|| "Canon".into()), View { alternate: a, as_of: view.as_of.clone() }))
@@ -188,6 +199,27 @@ impl Ned {
         }
         div()
             .id("view-shade")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.view_menu = None;
+                cx.notify();
+            }))
+            .child(list)
+            .into_any_element()
+    }
+
+    fn theme_choices(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let chosen = crate::theme::choice(cx);
+        let mut list = menu(p).top(rems(34./14.)).right(rems(8./14.)).w(rems(240./14.));
+        for (i, name) in crate::theme::names(cx).into_iter().enumerate() {
+            let on = name == chosen;
+            list = list.child(menu_row(("theme", i), on, p).child(name.clone()).on_click(cx.listener(move |this, _, window, cx| this.set_theme(&name, window, cx))));
+        }
+        // The menu stays open, so that themes can be tried one after another.
+        div()
+            .id("theme-shade")
             .absolute()
             .inset_0()
             .occlude()

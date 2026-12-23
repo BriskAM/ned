@@ -1,0 +1,120 @@
+{
+ "name": "Dracula",
+ "author": "ned, from the Dracula palette",
+ "themes": [
+  {
+   "name": "Dracula",
+   "mode": "dark",
+   "colors": {
+    "background": "#282a36",
+    "muted.background": "#21222c",
+    "title_bar.background": "#191a21",
+    "border": "#44475a",
+    "list.hover.background": "#343746",
+    "accent.background": "#44475a",
+    "foreground": "#f8f8f2",
+    "muted.foreground": "#8a93bd",
+    "primary.background": "#bd93f9",
+    "base.green": "#50fa7b",
+    "base.red": "#ff5555",
+    "base.yellow": "#f1fa8c",
+    "base.blue": "#8be9fd",
+    "base.magenta": "#bd93f9",
+    "base.cyan": "#8be9fd",
+    "base.orange": "#ffb86c",
+    "base.pink": "#ff79c6"
+   },
+   "highlight": {
+    "editor.foreground": "#f8f8f2",
+    "editor.background": "#282a36",
+    "editor.active_line.background": "#44475a",
+    "editor.line_number": "#6272a4",
+    "editor.active_line_number": "#f8f8f2",
+    "syntax": {
+     "comment": {
+      "color": "#6272a4"
+     },
+     "comment.doc": {
+      "color": "#6272a4"
+     },
+     "keyword": {
+      "color": "#ff79c6"
+     },
+     "operator": {
+      "color": "#ff79c6"
+     },
+     "tag": {
+      "color": "#ff79c6"
+     },
+     "preproc": {
+      "color": "#ff79c6"
+     },
+     "string": {
+      "color": "#f1fa8c"
+     },
+     "text.literal": {
+      "color": "#f1fa8c"
+     },
+     "string.escape": {
+      "color": "#ff79c6"
+     },
+     "string.regex": {
+      "color": "#ff79c6"
+     },
+     "link_uri": {
+      "color": "#ff79c6"
+     },
+     "number": {
+      "color": "#bd93f9"
+     },
+     "boolean": {
+      "color": "#bd93f9"
+     },
+     "constant": {
+      "color": "#bd93f9"
+     },
+     "function": {
+      "color": "#50fa7b"
+     },
+     "attribute": {
+      "color": "#50fa7b"
+     },
+     "link_text": {
+      "color": "#50fa7b"
+     },
+     "type": {
+      "color": "#8be9fd"
+     },
+     "constructor": {
+      "color": "#8be9fd"
+     },
+     "enum": {
+      "color": "#8be9fd"
+     },
+     "variable": {
+      "color": "#f8f8f2"
+     },
+     "property": {
+      "color": "#f8f8f2"
+     },
+     "embedded": {
+      "color": "#f8f8f2"
+     },
+     "punctuation": {
+      "color": "#f8f8f2"
+     },
+     "variable.special": {
+      "color": "#ffb86c"
+     },
+     "label": {
+      "color": "#ffb86c"
+     },
+     "title": {
+      "color": "#bd93f9",
+      "font_weight": 700
+     }
+    }
+   }
+  }
+ ]
+}

@@ -85,3 +85,4 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Rename and delete inside the app | done |
 | Open the last folder | done |
 | Jujutsu | not now: plain git checkpoints instead |
+| Themes: One, macOS Classic, Dracula and your own files | done |

@@ -26,6 +26,7 @@ This is an early prototype.
 - Rename and delete with a right click. A rename repairs the links, and a delete goes to the Trash.
 - ⌘K searches the names of all files too, and ned opens your last folder.
 - Two zoom levels, one for the text and one for the rest of the window.
+- Themes: One, macOS Classic and Dracula, or one that follows the system. Put your own theme files in `~/Library/Application Support/ned/themes/`.
 
 ## Run it
 
@@ -72,3 +73,5 @@ There are also a few commands for you, such as `ned check` and `ned travel`: `ne
 ## Licence
 
 Apache-2.0. See `LICENSE`.
+
+The macOS Classic theme is by huacnlee, from the themes of [gpui-component](https://github.com/longbridge/gpui-component) (Apache-2.0). The Dracula theme uses the colours of the public Dracula palette.

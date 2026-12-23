@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -85,6 +85,7 @@ pub enum BottomTab {
 pub enum ViewMenu {
     Timeline,
     AsOf,
+    Theme,
 }
 
 /// What git says, read away from the UI thread.
@@ -350,7 +351,7 @@ impl Ned {
     }
 
     pub fn palette(&self, cx: &App) -> Palette {
-        Palette::get(cx.theme().mode == ThemeMode::Dark)
+        crate::theme::palette(cx)
     }
 
     pub fn pane(&self) -> &Pane {
@@ -450,6 +451,20 @@ impl Ned {
     }
 
     /// Shows another timeline or another point of the story.
+    /// Opens or closes the list of themes, read fresh from disk.
+    pub fn pick_theme(&mut self, cx: &mut Context<Self>) {
+        crate::theme::reload(cx);
+        self.view_menu = if self.view_menu == Some(ViewMenu::Theme) { None } else { Some(ViewMenu::Theme) };
+        cx.notify();
+    }
+
+    pub fn set_theme(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        crate::theme::choose(name, cx);
+        self.theme_terminal(cx);
+        window.refresh();
+        cx.notify();
+    }
+
     pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         match World::open_view(&self.world.root, &view) {
             Ok(world) => {
@@ -906,12 +921,10 @@ impl Ned {
             let c = Rgba::from(c);
             TerminalColor::new((c.r * 255.) as u8, (c.g * 255.) as u8, (c.b * 255.) as u8)
         };
-        let ansi: [u32; 16] = if p.dark {
-            [0x3b414d, 0xd07277, 0xa1c181, 0xdec184, 0x74ade8, 0xb477cf, 0x6eb4bf, 0xdce0e5, 0x525561, 0xd07277, 0xa1c181, 0xdec184, 0x74ade8, 0xb477cf, 0x6eb4bf, 0xfafafa]
-        } else {
-            [0x242529, 0xc0393f, 0x4f7d32, 0x9a6b00, 0x3b6fd4, 0x8a46a8, 0x2a7d89, 0x6d6e75, 0x52545a, 0xc0393f, 0x4f7d32, 0x9a6b00, 0x3b6fd4, 0x8a46a8, 0x2a7d89, 0x242529]
-        };
-        let palette = std::array::from_fn(|i| colour(rgb(ansi[i]).into()));
+        // Black and white swap ends on a light ground, so that both stay readable.
+        let (black, white) = if p.dark { (p.bar, p.text) } else { (p.text, p.muted) };
+        let ansi = [black, p.red, p.green, p.yellow, p.blue, p.purple, p.teal, white, p.muted, p.red, p.green, p.yellow, p.blue, p.purple, p.teal, p.text];
+        let palette = std::array::from_fn(|i| colour(ansi[i]));
         let theme = TerminalTheme::new(colour(p.editor), colour(p.text), palette);
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, _| {
@@ -1125,6 +1138,7 @@ impl Ned {
                 this.save(&path, false, cx);
             }
         }))
+        .on_action(cx.listener(|this, _: &PickTheme, _, cx| this.pick_theme(cx)))
         .on_action(cx.listener(|this, _: &Checkpoint, _, cx| {
             this.checkpoint("Checkpoint", cx);
         }))

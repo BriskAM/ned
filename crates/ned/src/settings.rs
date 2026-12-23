@@ -1,4 +1,4 @@
-//! What ned keeps between runs: the zoom levels and the last folder. These
+//! What ned keeps between runs: the zoom levels, the theme and the last folder. These
 //! belong to you, so they are not stored in the world.
 
 use std::path::{Path, PathBuf};
@@ -44,4 +44,18 @@ pub const TEXT_MOST: f32 = 28.;
 
 pub fn save(ui: f32, text: f32) {
     write("zoom", format!("{ui} {text}\n"));
+}
+
+/// Where your own theme files go.
+pub fn themes_folder() -> Option<PathBuf> {
+    file("themes")
+}
+
+pub fn theme() -> Option<String> {
+    let text = std::fs::read_to_string(file("theme")?).ok()?;
+    Some(text.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+pub fn set_theme(name: &str) {
+    write("theme", format!("{name}\n"));
 }

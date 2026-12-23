@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, NextTab, PrevTab]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -53,6 +53,7 @@ fn main() {
 
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx| {
         gpui_kit::init(cx);
+        theme::init(cx);
         theme::apply(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-k", Search, None),
@@ -97,6 +98,8 @@ fn main() {
                     MenuItem::action("Zoom UI In", UiZoomIn),
                     MenuItem::action("Zoom UI Out", UiZoomOut),
                     MenuItem::action("Actual UI Size", UiZoomReset),
+                    MenuItem::separator(),
+                    MenuItem::action("Theme…", PickTheme),
                 ],
                 disabled: false,
             },

@@ -1,0 +1,52 @@
+{
+ "name": "One",
+ "author": "ned",
+ "themes": [
+  {
+   "name": "One Dark",
+   "mode": "dark",
+   "colors": {
+    "background": "#282c33",
+    "muted.background": "#2f343e",
+    "title_bar.background": "#3b414d",
+    "border": "#464b57",
+    "list.hover.background": "#363c46",
+    "accent.background": "#454a56",
+    "foreground": "#dce0e5",
+    "muted.foreground": "#878a98",
+    "primary.background": "#74ade8",
+    "base.green": "#a1c181",
+    "base.red": "#d07277",
+    "base.yellow": "#dec184",
+    "base.blue": "#74ade8",
+    "base.magenta": "#b477cf",
+    "base.cyan": "#6eb4bf",
+    "base.orange": "#d19a66",
+    "base.pink": "#e08bb5"
+   }
+  },
+  {
+   "name": "One Light",
+   "mode": "light",
+   "colors": {
+    "background": "#fafafa",
+    "muted.background": "#ebebec",
+    "title_bar.background": "#dcdcdd",
+    "border": "#c9c9ca",
+    "list.hover.background": "#dfdfe0",
+    "accent.background": "#cacaca",
+    "foreground": "#242529",
+    "muted.foreground": "#6d6e75",
+    "primary.background": "#3b6fd4",
+    "base.green": "#4f7d32",
+    "base.red": "#c0393f",
+    "base.yellow": "#9a6b00",
+    "base.blue": "#3b6fd4",
+    "base.magenta": "#8a46a8",
+    "base.cyan": "#2a7d89",
+    "base.orange": "#ad5f1d",
+    "base.pink": "#b03a78"
+   }
+  }
+ ]
+}
