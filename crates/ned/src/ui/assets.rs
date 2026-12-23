@@ -116,7 +116,7 @@ impl Ned {
         let Some(asset) = self.world.assets.iter().find(|a| a.path == *path) else {
             return div().p_8().text_color(p.muted).child("This file is gone.").into_any_element();
         };
-        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(28./14.)).px_3().text_xs().child(icon(media_icon(asset.media), p.muted)).child(name(path));
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(rems(super::HEAD)).px_3().text_xs().child(icon(media_icon(asset.media), p.muted)).child(name(path));
         if let Some(note) = asset.note {
             bar = bar.child(chip(("owner", slot), false, p).child(self.world.note(note).title.clone()).on_click(cx.listener(move |this, _, _, cx| this.open_popup(note, cx))));
         }

@@ -82,7 +82,7 @@ impl Ned {
                 .flex_none()
                 .items_center()
                 .gap_1p5()
-                .h(rems(30./14.))
+                .h(rems(super::HEAD))
                 .pl_2p5()
                 .pr_1()
                 .bg(p.panel)

@@ -43,11 +43,13 @@ pub fn kind_icon(kind: Kind) -> IconName {
 }
 
 /// The height of every header row, so that they line up across the window.
-pub const HEAD: f32 = 30. / 14.;
+/// The height of a tab bar or panel head. Like Zed, sizes are Zed's pixels over
+/// 16, so they shrink with the 13 px UI font.
+pub const HEAD: f32 = 32. / 16.;
 
 /// A text button with a thin border.
 pub fn button(id: impl Into<ElementId>, p: Palette) -> Stateful<Div> {
-    chip(id, false, p).h(rems(22./14.)).justify_center().border_1().border_color(p.border).text_xs().text_color(p.text)
+    chip(id, false, p).h(rems(22./16.)).justify_center().border_1().border_color(p.border).text_xs().text_color(p.text)
 }
 
 /// One of the equal tabs at the head of a panel. The open one has no line under it.
@@ -103,7 +105,7 @@ pub fn icon_button(id: impl Into<ElementId>, name: IconName, on: bool, p: Palett
         .flex_none()
         .items_center()
         .justify_center()
-        .size(rems(22./14.))
+        .size(rems(22./16.))
         .rounded_sm()
         .cursor_pointer()
         .when(on, |d| d.bg(p.active))
@@ -145,7 +147,7 @@ pub fn chip(id: impl Into<ElementId>, on: bool, p: Palette) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap_1()
-        .h(rems(20./14.))
+        .h(rems(22./16.))
         .px_2()
         .rounded_sm()
         .cursor_pointer()
@@ -364,7 +366,7 @@ impl Ned {
                     let folder = path.parent().and_then(|f| f.strip_prefix(&self.world.root).ok()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
                     list = list.child(
                         row(("result", i), p)
-                            .h(rems(28./14.))
+                            .h(rems(HEAD))
                             .when(i == self.selected, |d| d.bg(p.active))
                             .child(icon(IconName::File, p.muted))
                             .child(name)
@@ -384,7 +386,7 @@ impl Ned {
             let line: Option<String> = line.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
             list = list.child(
                 row(("result", i), p)
-                    .h(rems(28./14.))
+                    .h(rems(HEAD))
                     .when(i == self.selected, |d| d.bg(p.active))
                     .child(icon(kind_icon(note.kind), p.muted))
                     .child(note.title.clone())
