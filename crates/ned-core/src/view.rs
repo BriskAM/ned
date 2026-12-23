@@ -187,6 +187,15 @@ fn fact_key(line: &str) -> Option<String> {
     Some(line.strip_prefix("- ")?.split_once(':')?.0.to_lowercase())
 }
 
+/// A fact as a list line, from a list or from a fact table.
+fn fact_line(line: &str) -> Option<(String, String)> {
+    if let Some(key) = fact_key(line) {
+        return Some((key, line.to_string()));
+    }
+    let (key, value) = md::bold_fact(&md::row_cells(line))?;
+    Some((key.to_lowercase(), format!("- {key}: {value}")))
+}
+
 /// A note with the facts and sections of an override.
 pub(crate) fn merge(base: &str, over: &str) -> String {
     let (mut top, mut parts) = sections(base);
@@ -332,12 +341,12 @@ impl World {
                         text.push_str(&format!("- {label}: {}\n", self.note(c).title));
                     }
                 }
-                let (top, parts) = sections(&note.text);
+                let parts = sections(&note.text).1;
                 let rows = shown.get(&note.id).map(Vec::as_slice).unwrap_or_default();
                 // A row can show a fact line, or a whole section.
-                for line in top.lines() {
-                    if rows.iter().any(|r| fact_key(line) == Some(r.section.to_lowercase())) {
-                        text.push_str(&hide(line));
+                for (key, line) in note.text.lines().filter_map(fact_line) {
+                    if rows.iter().any(|r| r.section.to_lowercase() == key) {
+                        text.push_str(&hide(&line));
                         text.push('\n');
                     }
                 }

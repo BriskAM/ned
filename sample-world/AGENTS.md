@@ -45,10 +45,19 @@ What the reader learns`. Add rows after each chapter. Never copy note text into 
 
 Rules for this world are in `ned.md`. Run `ned check --all` after a change.
 
-## Commands
+## Ask ned before you read files
 
-`ned check`, `ned find`, `ned show`, `ned links`, `ned names`, `ned travel`, `ned list`,
-`ned who`, `ned tags`, `ned tag`, `ned new`, `ned rename`, `ned context`. Add `--json` to most of them for data.
+Reading whole files costs far more than asking. Use this order:
 
-Start with `ned context <name>`: it gives all facts of a note in one call. Rename only with
-`ned rename`, so that links follow. Use `--dry-run` first.
+1. `ned grep <text>` or `ned find <name>` to locate.
+2. `ned brief <name>` for facts, section names with sizes, and links.
+3. `ned get "Name#Section"` or `ned get Name.Home` for only the part you need.
+4. `ned pack <chapter>` before you write or check a scene.
+5. `ned path <a> <b>` to see how two notes are joined.
+
+Open a file only to change it. Add `--as-of <chapter>` to see only what the reader knows,
+and `--alt <name>` for an alternate.
+
+Other commands: `ned check [--all]`, `ned list`, `ned who`, `ned travel`, `ned tags`, `ned tag`,
+`ned new`, `ned rename` (use `--dry-run` first; rename no other way, so that links follow),
+`ned alt`. `ned context <name>` gives one note as JSON.

@@ -25,6 +25,8 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Jobs that check conflicts | done: `ned check --all` |
 | Storage efficiency; old alternates archived and restored | done: git tags, no archive files |
 | Another version control if better | decided: keep git |
+| Fast, token-saving queries for agents, with standard addresses | done: brief, get, grep, pack, path |
+| Graph knowledge base (a graph database or embeddings) | dropped: links in memory are enough |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 

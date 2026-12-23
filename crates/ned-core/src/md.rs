@@ -76,6 +76,9 @@ pub fn parse(text: &str) -> Parsed {
         let trimmed = line.trim();
         if trimmed.starts_with('|') {
             let cells = cells(trimmed);
+            if let Some((key, value)) = table.as_ref().filter(|t| t.header.iter().all(String::is_empty)).and_then(|_| bold_fact(&cells)) {
+                out.fields.push(Field { key, value, line: number + 1 });
+            }
             match table.as_mut() {
                 Some(t) => {
                     if !is_rule(&cells) {
@@ -122,6 +125,17 @@ pub fn parse(text: &str) -> Parsed {
         out.tables.push(t);
     }
     out
+}
+
+/// A row such as `| **Home** | [[Pell]] |` as a key and a value.
+pub(crate) fn bold_fact(cells: &[String]) -> Option<(String, String)> {
+    let [key, value] = cells else { return None };
+    let key = key.strip_prefix("**")?.strip_suffix("**")?;
+    Some((key.to_string(), value.clone()))
+}
+
+pub(crate) fn row_cells(line: &str) -> Vec<String> {
+    cells(line.trim())
 }
 
 fn wiki_links(line: &str, start: usize, out: &mut Vec<WikiLink>) {

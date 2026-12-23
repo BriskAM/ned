@@ -10,6 +10,11 @@ ned [folder]                        open a world
 ned check                           list problems
       [--all]                       canon, then what each alternate adds
 ned find <text>                     search names
+ned brief <note>                    a note in a few lines (start here)
+ned get <address>                   Name, Name#Section or Name.Field
+ned grep <text> [--limit 20]        lines with the text, with their address
+ned pack <chapter>                  short facts on all that a chapter touches
+ned path <note> <note>              how two notes are linked
 ned show <note>                     one note: kind, names, facts
 ned links <note>                    links in and out, with reasons
 ned names <chapter>                 names found in a note
@@ -34,7 +39,7 @@ Options for all commands: --world <folder>, --json
 Only tag, rename, new and init write files.";
 
 pub fn is_command(first: Option<&str>) -> bool {
-    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "rename" | "alt" | "context" | "init" | "formats" | "help" | "--help" | "-h"))
+    matches!(first, Some("check" | "find" | "show" | "links" | "names" | "travel" | "list" | "who" | "tags" | "tag" | "new" | "rename" | "brief" | "get" | "grep" | "pack" | "path" | "alt" | "context" | "init" | "formats" | "help" | "--help" | "-h"))
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -51,7 +56,7 @@ fn command(args: &[String]) -> Result<i32, String> {
     let mut words = Vec::new();
     let (mut root, mut by, mut month, mut as_json) = (None, Vec::new(), None, false);
     let (mut kind, mut tag, mut group, mut dry) = (None, None, None, false);
-    let (mut view, mut all) = (View::default(), false);
+    let (mut view, mut all, mut limit) = (View::default(), false, 20usize);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         let mut value = || rest.next().cloned().ok_or(format!("{arg} needs a value"));
@@ -64,6 +69,7 @@ fn command(args: &[String]) -> Result<i32, String> {
             "--alt" => view.alternate = Some(value()?),
             "--as-of" => view.as_of = Some(value()?),
             "--all" => all = true,
+            "--limit" => limit = value()?.parse().map_err(|_| "--limit needs a number".to_string())?,
             "--kind" => kind = Some(value()?),
             "--tag" => tag = Some(value()?.to_lowercase()),
             "--group" => group = Some(value()?),
@@ -217,6 +223,53 @@ fn command(args: &[String]) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "brief" => {
+            print!("{}", world.brief(find(1)?));
+            Ok(0)
+        }
+        "get" => {
+            let address = words[1..].join(" ");
+            if address.is_empty() {
+                return Err("an address is missing".into());
+            }
+            println!("{}", world.get(&address).map_err(|e| e.to_string())?);
+            Ok(0)
+        }
+        "grep" => {
+            let text = words[1..].join(" ");
+            if text.is_empty() {
+                return Err("text is missing".into());
+            }
+            let (lines, total) = world.grep(&text, limit);
+            for line in &lines {
+                println!("{line}");
+            }
+            if total > lines.len() {
+                println!("+{} more lines (raise --limit)", total - lines.len());
+            }
+            Ok(i32::from(total == 0))
+        }
+        "pack" => {
+            print!("{}", world.pack(find(1)?));
+            Ok(0)
+        }
+        "path" => {
+            let (from, to) = (find(1)?, find(2)?);
+            match world.connection(from, to) {
+                Some(chain) => {
+                    let mut line = title(from);
+                    for (id, why) in chain {
+                        line.push_str(&format!(" -[{why}]- {}", title(id)));
+                    }
+                    println!("{line}");
+                    Ok(0)
+                }
+                None => {
+                    println!("No chain of links joins them.");
+                    Ok(1)
+                }
+            }
+        }
         "tags" => {
             for (name, count) in world.all_tags() {
                 println!("{name}\t{}\t{count}", world.tag_colour(&name));
@@ -302,7 +355,7 @@ fn command(args: &[String]) -> Result<i32, String> {
             let value = json!({
                 "name": note.title,
                 "kind": note.kind.title(),
-                "file": note.path,
+                "file": note.path.strip_prefix(&world.root).unwrap_or(&note.path),
                 "other_names": note.aliases,
                 "tags": note.tags,
                 "facts": note.parsed.fields.iter().map(|f| json!({"key": f.key, "value": ned_core::md::plain(&f.value), "line": f.line})).collect::<Vec<_>>(),
@@ -313,7 +366,7 @@ fn command(args: &[String]) -> Result<i32, String> {
                 "seen_in": world.seen_in(id).iter().map(|&c| title(c)).collect::<Vec<_>>(),
                 "checks": world.checks.iter().filter(|c| c.note == id).map(|c| &c.detail).collect::<Vec<_>>(),
             });
-            println!("{}", serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?);
+            println!("{value}");
             Ok(0)
         }
         "new" => {

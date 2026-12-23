@@ -8,6 +8,7 @@ pub mod time;
 pub mod travel;
 mod checks;
 mod group;
+mod query;
 pub mod map;
 mod rename;
 mod view;
