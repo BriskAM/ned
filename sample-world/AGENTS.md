@@ -34,6 +34,8 @@ out of git.
 - Link with `[[Name]]`, `[[Name|words shown]]` or `[[Name#Section]]`.
 - Find what links to a note: `rg -l '\[\[Name' .`
 - `Also known as:` lists other names. `- Tags:` lists tags.
+- `.ned/tags.md` is the tag guide: what each tag means and which notes it is for. Use its tags.
+- `.ned/looks.md` holds icons, colours, and the tags of files that are not notes.
 - Who is at a place: `Home`, `Lives`, `Lodges` or `Works at` on a person. A place in a place: `Part of`.
 
 ## Tables, found by their column names

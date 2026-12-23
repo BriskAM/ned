@@ -4,7 +4,7 @@
 //! Every view of a file shares one buffer, so two views never disagree, and
 //! unsaved text stays when its tab goes away.
 
-use super::{chip, icon, row};
+use super::{chip, row};
 use crate::app::{Ned, Tab};
 use crate::theme::Palette;
 use crate::{OpenNote, OpenPath, ToggleFold};
@@ -476,7 +476,7 @@ impl Ned {
             .when(self.pane().tab().is_some_and(|t| matches!(t, Tab::File(x) | Tab::Note(x) | Tab::Asset(x) if *x == path)), |d| d.bg(p.hover).border_1().border_color(p.accent))
             // A guide line for each folder that this row is in.
             .children((0..depth).map(|d| div().absolute().top_0().bottom_0().left(rems((14. + d as f32 * 12.) / 14.)).w(px(1.)).bg(p.border)))
-            .child(icon(glyph, p.muted))
+            .child(self.path_icon(&path, glyph, p.muted, p))
             .child(name)
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if path == this.world.root {

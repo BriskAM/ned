@@ -1,7 +1,7 @@
 //! One tree of the world. A note opens into its headings and its links.
 
 use super::{caption, chip, icon, icon_button, kind_icon, menu, menu_row, row, tag_dots};
-use crate::app::{BottomTab, Ned};
+use crate::app::{BottomTab, Ned, ViewMenu};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
@@ -16,7 +16,8 @@ const WAYS: [(&str, &str); 4] = [("Kind", "kind"), ("Tag", "tag"), ("Family name
 impl Ned {
     /// Whether the tag filter keeps a note.
     fn tagged(&self, id: Id) -> bool {
-        self.tag_filter.as_ref().is_none_or(|t| self.world.note(id).tags.contains(t))
+        let note = self.world.note(id);
+        self.tag_filter.as_ref().is_none_or(|t| note.tags.contains(t)) && self.facets.get(&note.kind).is_none_or(|chosen| self.world.passes(id, chosen))
     }
 
     /// The row of a note, and what is under it when it is open.
@@ -86,7 +87,9 @@ impl Ned {
             let ids: Vec<Id> = groups.get(&kind).into_iter().flatten().copied().filter(|&id| self.tagged(id)).collect();
             // Timeline rows have no tags.
             let events = if kind == Kind::Event && self.tag_filter.is_none() { self.world.events.len() } else { 0 };
-            if ids.len() + events == 0 {
+            // A kind with filters keeps its line, so they can be taken away.
+            let filtered = self.facets.get(&kind).is_some_and(|c| !c.is_empty());
+            if ids.len() + events == 0 && !filtered {
                 continue;
             }
             let open = self.filter == Some(kind) || self.tag_filter.is_some() || !self.closed_groups.contains(&kind);
@@ -258,10 +261,22 @@ impl Ned {
     fn tree_row(&self, i: usize, item: &Item, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         match item {
             &Item::Group { kind, open, count } => row(("item", i), p)
+                .group("row")
                 .child(icon(if open { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
                 .child(icon(kind_icon(kind), p.muted))
                 .child(div().child(kind.title()))
                 .child(div().flex_1())
+                .when(kind != Kind::Event, |d| {
+                    let chosen = self.facets.get(&kind).map_or(0, |c| c.len());
+                    let button = icon_button(("facets", i), IconName::ListFilter, chosen > 0, p)
+                        .when(chosen == 0, |d| d.invisible().group_hover("row", |s| s.visible()))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.pick(ViewMenu::Facets(kind), window, cx);
+                        }));
+                    d.child(super::hint(button, format!("Filter {}", kind.title().to_lowercase())))
+                })
                 .child(div().text_sm().text_color(p.muted).child(count.to_string()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.closed_groups.remove(&kind) {
@@ -297,7 +312,7 @@ impl Ned {
                 let to = *to;
                 let other = self.world.note(to);
                 Self::level(i, 2, p)
-                    .child(icon(kind_icon(other.kind), p.muted))
+                    .child(self.note_icon(to, p.muted, p))
                     .child(other.title.clone())
                     .when(label != "link" && label != "named", |d| d.child(div().text_sm().text_color(p.muted).child(label.clone())))
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -331,6 +346,7 @@ impl Ned {
         let path = note.path.clone();
         let menu_for = (!note.generated && self.world.view.is_full_canon()).then(|| note.path.clone());
         Self::level(i, 1, p)
+            .group("row")
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.row_menu = menu_for.clone().map(|path| (path, event.position));
                 cx.notify();
@@ -339,8 +355,15 @@ impl Ned {
             .child(
                 div()
                     .id(("twist", i))
-                    .flex_none()
-                    .child(icon(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted))
+                    // At the far left, and only when it can be of use.
+                    .absolute()
+                    .left(rems(1./14.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .when(!expanded, |d| d.invisible().group_hover("row", |s| s.visible()))
+                    .child(icon(if expanded { IconName::ChevronDown } else { IconName::ChevronRight }, p.muted.opacity(0.6)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         if !this.expanded.remove(&path) {
@@ -349,6 +372,7 @@ impl Ned {
                         cx.notify();
                     })),
             )
+            .child(self.note_icon(id, p.muted, p))
             .child(note.title.clone())
             .child(tag_dots(&self.world, id, p))
             .when(self.world.view.alternate.is_some() && note.from_alternate.is_some(), |d| d.child(icon(IconName::GitFork, p.yellow)))

@@ -1,7 +1,7 @@
 //! The right panel: Links or Git, for the focused file or the whole project.
 
 use super::web::OnDot;
-use super::{button, caption, chip, graph, icon, kind_icon, panel_tab, row};
+use super::{button, caption, chip, graph, icon, panel_tab, row};
 use crate::app::{Ned, RightMode, Scope};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -100,7 +100,7 @@ impl Ned {
         let note = self.world.note(id);
         let detail = detail.replace('*', "");
         row(key, p)
-            .child(icon(kind_icon(note.kind), p.muted))
+            .child(self.note_icon(id, p.muted, p))
             .child(note.title.clone())
             .child(div().flex_1())
             .child(div().text_sm().text_color(p.muted).child(detail))

@@ -251,6 +251,8 @@ async fn tour(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path::Path,
                 let position = point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
                 let modifiers = Modifiers::default();
                 window.draw(cx).clear(cx);
+                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                window.draw(cx).clear(cx);
                 window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
                 window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
             }
@@ -349,14 +351,15 @@ const STEPS: &[(&str, Step)] = &[
         ned.right_mode = RightMode::Links;
         ned.group_by = ned_core::GroupBy::Family;
         open(ned, "Pell", cx);
-        ned.tag_menu = ned.current();
+        ned.target = ned.current_file();
+        ned.view_menu = Some(crate::app::ViewMenu::Tags);
         ned.filter_menu = true;
     }),
     ("10-by-tag", |ned, _, cx| {
         ned.group_by = ned_core::GroupBy::Tag;
         ned.tag_filter = Some("suspect".into());
         open(ned, "Maud Quillon", cx);
-        ned.tag_menu = None;
+        ned.view_menu = None;
         ned.filter_menu = false;
         ned.told = true;
     }),

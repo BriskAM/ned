@@ -3,7 +3,7 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{EditTags, SetIcon, TagGuide, PickChapter, PickTimeline, ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -101,6 +101,12 @@ pub enum ViewMenu {
     Theme,
     Project,
     Branch,
+    /// What the tree shows of one kind.
+    Facets(Kind),
+    /// The tags of the file that is the target.
+    Tags,
+    /// The icon and colour of the file that is the target.
+    Look,
 }
 
 /// What git says, read away from the UI thread.
@@ -132,8 +138,10 @@ pub struct Ned {
     pub tag_filter: Option<String>,
     pub group_by: GroupBy,
     pub closed_sections: HashSet<String>,
-    /// The note whose tag choices are open.
-    pub tag_menu: Option<Id>,
+    /// The file that the tag list or the icon panel is for.
+    pub target: Option<PathBuf>,
+    /// The filters of each kind in the tree: a facet and a value.
+    pub facets: std::collections::HashMap<Kind, std::collections::BTreeSet<(String, String)>>,
     /// The menu with the grouping and tag filter of the tree.
     pub filter_menu: bool,
     /// The timeline shows reading order, not world time.
@@ -253,7 +261,7 @@ impl Ned {
             eprintln!("ned: {error:#}");
             std::process::exit(2);
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. > command, c character, l location, f file, #tag"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. > command, c character, l location, #tag, :icon"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let picker = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
@@ -265,7 +273,13 @@ impl Ned {
                     this.picker_scroll.scroll_to_item(0);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.accept_picker(window, cx),
+                InputEvent::PressEnter { .. } => {
+                    if this.view_menu == Some(ViewMenu::Look) {
+                        this.accept_look(window, cx)
+                    } else {
+                        this.accept_picker(window, cx)
+                    }
+                }
                 _ => {}
             }),
             cx.subscribe_in(&name_input, window, |this, _, event, window, cx| {
@@ -309,7 +323,8 @@ impl Ned {
             tag_filter: None,
             group_by: GroupBy::Kind,
             closed_sections: HashSet::new(),
-            tag_menu: None,
+            target: None,
+            facets: Default::default(),
             filter_menu: false,
             told: false,
             grid: false,
@@ -678,7 +693,6 @@ impl Ned {
                 self.world = world;
                 self.forget_pages();
                 self.map_images.borrow_mut().clear();
-                self.tag_menu = None;
                 self.popups.clear();
                 // Tabs for notes that this view does not have are closed.
                 let world = &self.world;
@@ -708,19 +722,58 @@ impl Ned {
         cx.notify();
     }
 
-    /// Adds or removes a tag in the note's file. The watcher reads it again.
-    pub fn toggle_tag(&mut self, id: Id, tag: &str, cx: &mut Context<Self>) {
-        let mut tags = self.world.note(id).tags.clone();
+    /// Opens the tag list for a file.
+    pub fn pick_tags(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.target = Some(path);
+        self.view_menu = None;
+        self.pick(ViewMenu::Tags, window, cx);
+    }
+
+    /// The kind and the tags of the file that the tag list is for.
+    pub fn target_tags(&self) -> (Option<Kind>, Vec<String>) {
+        let Some(path) = &self.target else { return (None, Vec::new()) };
+        match self.world.find_path(path) {
+            Some(id) => (Some(self.world.note(id).kind), self.world.note(id).tags.clone()),
+            None => (None, self.world.looks.get(&self.world.item(path)).map(|l| l.tags.clone()).unwrap_or_default()),
+        }
+    }
+
+    /// Adds or removes a tag. A note keeps it in its own file, and any other
+    /// file in `.ned`.
+    pub fn toggle_target_tag(&mut self, tag: &str, cx: &mut Context<Self>) {
+        let Some(path) = self.target.clone() else { return };
+        let (_, mut tags) = self.target_tags();
         match tags.iter().position(|t| t == tag) {
             Some(i) => {
                 tags.remove(i);
             }
             None => tags.push(tag.to_string()),
         }
-        if let Err(error) = self.world.set_tags(id, &tags) {
-            self.git.error = Some(format!("Cannot write the tag: {error}"));
+        let done = match self.world.find_path(&path) {
+            Some(id) => self.world.set_tags(id, &tags).map(|()| self.world.notes[id].tags = tags),
+            None => {
+                let item = self.world.item(&path);
+                let mut look = self.world.looks.get(&item).cloned().unwrap_or_default();
+                look.tags = tags;
+                ned_core::looks::set(&self.world.root, &item, look.clone()).map(|()| {
+                    self.world.looks.insert(item, look);
+                })
+            }
+        };
+        if let Err(error) = done {
+            self.say(format!("Cannot write the tag: {error}"), cx);
         }
         cx.notify();
+    }
+
+    /// Opens the tag guide of the project, and makes it first if need be.
+    pub fn open_guide(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = ned_core::looks::start_guide(&self.world.root) {
+            return self.say(format!("Cannot make the tag guide: {error}"), cx);
+        }
+        let path = self.world.root.join(ned_core::looks::GUIDE);
+        self.source.insert(path.clone());
+        self.open_path(path, false, cx);
     }
 
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -909,7 +962,7 @@ impl Ned {
         let mut notes = if only_files.is_some() { Vec::new() } else { self.note_hits(cx) };
         let query = only_files.unwrap_or(&typed).trim();
         // A kind letter or a tag asks for notes only.
-        let for_notes = only_files.is_none() && (query.contains('#') || ["c ", "l ", "e ", "o ", "p "].iter().any(|k| query.starts_with(k)));
+        let for_notes = only_files.is_none() && (query.contains('#') || query.starts_with(':') || ["c ", "l ", "e ", "o ", "p "].iter().any(|k| query.starts_with(k)));
         let mut files: Vec<(u8, u32, &PathBuf)> = Vec::new();
         if !for_notes {
             let now = now();
@@ -981,8 +1034,10 @@ impl Ned {
                 break;
             }
         }
-        // A `#word` keeps only notes with a tag that starts so.
+        // A `#word` keeps only notes with a tag that starts so, and a `:word`
+        // only those with such an icon or colour.
         let (tags, words): (Vec<&str>, Vec<&str>) = query.split_whitespace().partition(|w| w.starts_with('#'));
+        let (looks, words): (Vec<&str>, Vec<&str>) = words.into_iter().partition(|w| w.starts_with(':'));
         let query = words.join(" ");
         let query = query.as_str();
         let now = now();
@@ -992,6 +1047,7 @@ impl Ned {
             .iter()
             .filter(|n| kind.is_none_or(|k| n.kind == k))
             .filter(|n| tags.iter().all(|want| n.tags.iter().any(|t| t.starts_with(&want[1..]))))
+            .filter(|n| looks.iter().all(|want| crate::ui::look_matches(self.world.look(n.id), &want[1..])))
             .filter_map(|n| {
                 let title = n.title.to_lowercase();
                 let rank = if query.is_empty() || title.starts_with(query) {
@@ -1419,6 +1475,17 @@ impl Ned {
         }))
         .on_action(cx.listener(|this, _: &PickTimeline, window, cx| this.pick(ViewMenu::Timeline, window, cx)))
         .on_action(cx.listener(|this, _: &PickChapter, window, cx| this.pick(ViewMenu::AsOf, window, cx)))
+        .on_action(cx.listener(|this, _: &SetIcon, window, cx| {
+            if let Some(path) = this.current_file() {
+                this.pick_look(path, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &EditTags, window, cx| {
+            if let Some(path) = this.current_file() {
+                this.pick_tags(path, window, cx);
+            }
+        }))
+        .on_action(cx.listener(|this, _: &TagGuide, _, cx| this.open_guide(cx)))
         .on_action(cx.listener(|this, _: &ReopenTab, _, cx| this.reopen_tab(cx)))
         .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_others(window, cx)))
         .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link(cx)))
@@ -1431,13 +1498,12 @@ impl Ned {
                 this.settings_open = false;
                 this.sync_terminal(cx);
                 cx.notify();
-            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
+            } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.view_menu.is_some() || this.filter_menu {
                 this.noting = None;
                 this.naming = None;
                 this.new_menu = false;
                 this.row_menu = None;
                 this.view_menu = None;
-                this.tag_menu = None;
                 this.filter_menu = false;
                 this.focus.focus(window, cx);
                 cx.notify();

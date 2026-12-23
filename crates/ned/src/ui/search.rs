@@ -1,6 +1,6 @@
 //! The search box, which also lists commands, and the settings panel.
 
-use super::{HEAD, button, icon, icon_button, kind_icon, popover, row, tag_dots};
+use super::{HEAD, button, icon, icon_button, popover, row, tag_dots};
 use crate::app::{Hit, Ned};
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
@@ -54,6 +54,9 @@ pub const COMMANDS: &[Command] = commands![
     ("Open recent project or worktree", PickProject),
     ("Open folder", OpenFolder),
     ("Choose theme", PickTheme),
+    ("Icon and colour of this file", SetIcon),
+    ("Tags of this file", EditTags),
+    ("Open the tag guide", TagGuide),
     ("Choose timeline", PickTimeline),
     ("Read up to a chapter", PickChapter),
     ("Zoom text in", ZoomIn),
@@ -115,7 +118,7 @@ impl Ned {
                     let named = note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words));
                     let text = (!named).then(|| note.text.lines().find(|l| l.to_lowercase().contains(&words))).flatten();
                     let text: Option<String> = text.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
-                    line.child(icon(kind_icon(note.kind), p.muted))
+                    line.child(self.note_icon(id, p.muted, p))
                         .child(note.title.clone())
                         .child(tag_dots(&self.world, id, p))
                         .children(text.map(|l| div().min_w_0().overflow_hidden().text_sm().text_color(p.muted).child(l)))
@@ -125,7 +128,7 @@ impl Ned {
                 Hit::File(path) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     let folder = path.parent().and_then(|f| f.strip_prefix(&self.world.root).ok()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    line.child(icon(IconName::File, p.muted)).child(name).child(div().flex_1()).child(side(folder))
+                    line.child(self.path_icon(&path, IconName::File, p.muted, p)).child(name).child(div().flex_1()).child(side(folder))
                 }
                 Hit::Command(n) => {
                     let (label, action) = COMMANDS[n];

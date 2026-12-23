@@ -8,7 +8,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ned_core::{View, git};
+use ned_core::{Kind, View, git};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -18,10 +18,15 @@ pub enum Pick {
     NewBranch(String),
     Theme(String),
     View(View),
+    Facet(Kind, String, String),
+    ClearFacets(Kind),
+    Tag(String),
 }
 
 pub struct Entry {
-    section: &'static str,
+    section: String,
+    /// The colour of a tag, or of a value that is a colour.
+    dot: Option<String>,
     title: String,
     detail: String,
     chosen: bool,
@@ -61,7 +66,7 @@ impl Ned {
     fn pick_entries(&self, which: ViewMenu, cx: &App) -> Vec<Entry> {
         let typed = self.picker.read(cx).value().trim().to_string();
         let wanted = typed.to_lowercase();
-        let entry = |section, title: String, detail: String, chosen, pick| Entry { section, title, detail, chosen, pick };
+        let entry = |section: &str, title: String, detail: String, chosen, pick| Entry { section: section.into(), dot: None, title, detail, chosen, pick };
         let mut out = Vec::new();
         match which {
             ViewMenu::Project => {
@@ -88,6 +93,7 @@ impl Ned {
                     out.push(entry("Themes", name.clone(), String::new(), name == choice, Pick::Theme(name)));
                 }
             }
+            ViewMenu::Facets(_) | ViewMenu::Tags | ViewMenu::Look => {}
             ViewMenu::Timeline => {
                 let view = &self.world.view;
                 for alternate in std::iter::once(None).chain(self.world.alternates.iter().cloned().map(Some)) {
@@ -107,7 +113,51 @@ impl Ned {
                 }
             }
         }
-        out.retain(|e| e.title.to_lowercase().contains(&wanted));
+        match which {
+            ViewMenu::Facets(kind) => {
+                let chosen = self.facets.get(&kind);
+                if chosen.is_some_and(|c| !c.is_empty()) {
+                    out.push(entry("", "Clear filters".into(), String::new(), false, Pick::ClearFacets(kind)));
+                }
+                for facet in self.world.facets(kind) {
+                    let section = facet.name.strip_prefix("field:").unwrap_or(&facet.name).to_string();
+                    for (value, count) in facet.values {
+                        let on = chosen.is_some_and(|c| c.contains(&(facet.name.clone(), value.clone())));
+                        let dot = if facet.name == "Colour" { Some(value.clone()) } else if facet.name.starts_with("field:") { None } else { Some(self.world.tag_colour(&value).to_string()) };
+                        let title = format!("{value}  ·  {count}");
+                        out.push(Entry { dot, ..entry(&section, title, String::new(), on, Pick::Facet(kind, facet.name.clone(), value)) });
+                    }
+                }
+            }
+            ViewMenu::Tags => {
+                let (kind, have) = self.target_tags();
+                // The guide first, by its groups, then tags that are only in use.
+                let mut known: Vec<(String, String, String)> = self
+                    .world
+                    .guide
+                    .iter()
+                    .filter(|r| r.suits(kind) || have.contains(&r.tag))
+                    .map(|r| (if r.group.is_empty() { "Tags".to_string() } else { r.group.clone() }, r.tag.clone(), r.meaning.clone()))
+                    .collect();
+                known.sort_by(|a, b| a.0.cmp(&b.0));
+                let used = self.world.all_tags().into_iter().map(|t| t.0).chain(self.world.tag_colours.iter().map(|t| t.0.clone())).chain(have.clone());
+                for tag in used {
+                    if !known.iter().any(|k| k.1 == tag) && !self.world.guide.iter().any(|r| r.tag == tag) {
+                        known.push(("Other tags".into(), tag, String::new()));
+                    }
+                }
+                for (group, tag, meaning) in known {
+                    let dot = Some(self.world.tag_colour(&tag).to_string());
+                    let title = if meaning.is_empty() { tag.clone() } else { format!("{tag}  ·  {meaning}") };
+                    out.push(Entry { dot, ..entry(&group, title, String::new(), have.contains(&tag), Pick::Tag(tag)) });
+                }
+            }
+            _ => {}
+        }
+        out.retain(|e| e.title.to_lowercase().contains(&wanted) || e.section.to_lowercase().contains(&wanted));
+        if which == ViewMenu::Tags && !wanted.is_empty() && !out.iter().any(|e| matches!(&e.pick, Pick::Tag(t) if *t == wanted)) {
+            out.push(entry("New", format!("Add tag {wanted}"), String::new(), false, Pick::Tag(wanted.clone())));
+        }
         if which == ViewMenu::Branch && !typed.is_empty() && !self.git.status.branches.contains(&typed) {
             out.push(entry("Branches", format!("Create branch {typed}"), String::new(), false, Pick::NewBranch(typed)));
         }
@@ -131,6 +181,21 @@ impl Ned {
             }
             Pick::Folder(_) => {}
             Pick::View(view) => self.set_view(view, cx),
+            // Filters and tags stay open, to set more than one.
+            Pick::Facet(kind, facet, value) => {
+                let chosen = self.facets.entry(kind).or_default();
+                if !chosen.remove(&(facet.clone(), value.clone())) {
+                    chosen.insert((facet, value));
+                }
+                self.show_left = true;
+                return cx.notify();
+            }
+            Pick::ClearFacets(kind) => {
+                self.facets.remove(&kind);
+                self.selected = 0;
+                return cx.notify();
+            }
+            Pick::Tag(tag) => return self.toggle_target_tag(&tag, cx),
             Pick::Branch(name) => self.switch_branch(name, false, cx),
             Pick::NewBranch(name) => self.switch_branch(name, true, cx),
         }
@@ -156,15 +221,15 @@ impl Ned {
         if entries.is_empty() {
             list = list.child(div().px_3().py_1().text_color(p.muted).child("No match"));
         }
-        let mut section = "";
+        let mut section = String::new();
         let count = entries.len();
         // Where each row sits in the list, for scrolling to it.
         let mut places = Vec::with_capacity(count);
         let mut children = 0;
         for (i, entry) in entries.into_iter().enumerate() {
             if entry.section != section {
-                section = entry.section;
-                list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_sm().text_color(p.muted).child(section));
+                section = entry.section.clone();
+                list = list.child(div().flex_none().px_3().pt_1p5().pb_0p5().text_sm().text_color(p.muted).child(section.clone()));
                 children += 1;
             }
             places.push(children);
@@ -178,7 +243,7 @@ impl Ned {
                     .when(two, |d| d.h(rems(38./13.)))
                     .when(i == self.selected, |d| d.bg(p.active))
                     .child(div().flex().flex_none().w(rems(14./13.)).when(entry.chosen, |d| d.child(icon(IconName::Check, p.accent))))
-                    .child(div().flex().flex_col().flex_1().min_w_0().child(entry.title).when(two, |d| d.child(div().text_sm().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
+                    .child(div().flex().flex_col().flex_1().min_w_0().child(div().flex().items_center().gap_1p5().children(entry.dot.map(|c| div().flex_none().size(rems(7./14.)).rounded_full().bg(p.named(&c)))).child(entry.title)).when(two, |d| d.child(div().text_sm().text_color(p.muted).overflow_hidden().text_ellipsis().child(entry.detail))))
                     .on_click(cx.listener(move |this, _, window, cx| this.take(pick.clone(), window, cx))),
             );
         }
@@ -207,6 +272,8 @@ impl Ned {
                 ViewMenu::Project => 76.,
                 ViewMenu::Timeline => 190.,
                 ViewMenu::AsOf => 270.,
+                ViewMenu::Facets(_) => 8.,
+                ViewMenu::Tags => 480.,
                 _ => 140.,
             } * crate::theme::scale())),
         };

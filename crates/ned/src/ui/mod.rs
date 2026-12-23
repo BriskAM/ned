@@ -13,6 +13,8 @@ pub mod web;
 pub mod popup;
 mod scenes;
 mod search;
+mod looks;
+pub use looks::look_matches;
 pub use search::COMMANDS;
 mod right;
 
@@ -228,7 +230,7 @@ impl Ned {
             (ViewMenu::AsOf, as_of, view.as_of.is_some(), IconName::BookOpen),
         ] {
             row = row.child(
-                hint(chip(("view", menu as usize), self.view_menu == Some(menu), p), if menu == ViewMenu::Timeline { "Which timeline to read" } else { "Read only up to a chapter" })
+                hint(chip(("view", usize::from(menu == ViewMenu::Timeline)), self.view_menu == Some(menu), p), if menu == ViewMenu::Timeline { "Which timeline to read" } else { "Read only up to a chapter" })
                     .when(changed, |d| d.text_color(p.yellow))
                     .child(icon(name, if changed { p.yellow } else { p.muted }))
                     .child(label)
@@ -256,6 +258,20 @@ impl Ned {
                 this.ask_delete(deleted.clone(), window, cx);
                 cx.notify();
             })))
+            .child({
+                let path = shown.clone();
+                choice(3, "Icon and colour…").on_click(cx.listener(move |this, _, window, cx| {
+                    this.row_menu = None;
+                    this.pick_look(path.clone(), window, cx);
+                }))
+            })
+            .child({
+                let path = shown.clone();
+                choice(4, "Tags…").on_click(cx.listener(move |this, _, window, cx| {
+                    this.row_menu = None;
+                    this.pick_tags(path.clone(), window, cx);
+                }))
+            })
             .child(choice(2, "Show in Finder").on_click(cx.listener(move |this, _, _, cx| {
                 this.row_menu = None;
                 crate::media::show_in_finder(&shown);
@@ -384,7 +400,7 @@ impl Render for Ned {
             .child(self.title_bar(p, cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(p, cx))
-            .when_some(self.view_menu, |d, which| d.child(self.picker_view(which, p, cx)))
+            .when_some(self.view_menu, |d, which| d.child(if which == ViewMenu::Look { self.look_panel(p, cx) } else { self.picker_view(which, p, cx) }))
             .children(self.popup_views(p, cx))
             .children(self.row_menu.clone().map(|(path, at)| self.row_choices(path, at, p, cx)))
             .when(self.settings_open, |d| d.child(self.settings_panel(p, cx)));

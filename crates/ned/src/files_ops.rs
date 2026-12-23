@@ -131,6 +131,11 @@ impl Ned {
             }
         };
         self.retarget(&moves);
+        for (from, to) in &moves {
+            if let Err(error) = ned_core::looks::moved(&self.world.root, &self.world.item(from), &self.world.item(to)) {
+                self.say(format!("The icon was not moved: {error}"), cx);
+            }
+        }
         self.reload(cx);
         Ok(())
     }

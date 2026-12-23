@@ -98,3 +98,7 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Search that remembers, with related notes | done |
 | Tabs that come back, closed tabs that reopen, more shortcuts | done |
 | Search and arrow keys in every title bar menu | done |
+| File icons in the tree, with the arrow at the far left | done |
+| Your own icons and colours, saved in `.ned`, searchable | done |
+| A tag guide per project, tags for every file | done |
+| Filters that differ for each kind | done |

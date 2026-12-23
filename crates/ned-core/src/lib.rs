@@ -7,6 +7,7 @@ pub mod force;
 pub mod front;
 pub mod git;
 pub mod history;
+pub mod looks;
 pub mod lanes;
 pub mod md;
 pub mod names;
@@ -157,6 +158,10 @@ pub struct World {
     /// that name it.
     named: Vec<Vec<Id>>,
     pub rules: Rules,
+    /// Icons, colours and tags from `.ned/looks.md`, by path.
+    pub looks: BTreeMap<String, looks::Look>,
+    /// The tag guide of the project.
+    pub guide: Vec<looks::TagRule>,
     /// Which timeline and which point of the story this is.
     pub view: View,
     pub alternates: Vec<String>,
@@ -236,6 +241,8 @@ impl World {
             checks: Vec::new(),
             changes: Vec::new(),
             tag_colours: Vec::new(),
+            looks: Default::default(),
+            guide: Vec::new(),
             lower: Vec::new(),
             named: Vec::new(),
             alternates: Vec::new(),
@@ -251,6 +258,11 @@ impl World {
         world.events = travel::events(&world);
         world.changes = view::changes(&world);
         world.tag_colours = group::tag_table(&world);
+        world.looks = looks::parse_looks(&std::fs::read_to_string(world.root.join(looks::LOOKS)).unwrap_or_default());
+        world.guide = looks::parse_guide(&std::fs::read_to_string(world.root.join(looks::GUIDE)).unwrap_or_default());
+        // The guide goes first, so it wins over a tag table in the world.
+        let guided: Vec<(String, String)> = world.guide.iter().filter(|r| !r.colour.is_empty()).map(|r| (r.tag.clone(), r.colour.clone())).collect();
+        world.tag_colours.splice(0..0, guided);
         world.mentions = names::find_all(&world);
         if world.view.as_of.is_none() {
             world.assets = assets::find(&world);

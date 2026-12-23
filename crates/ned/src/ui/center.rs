@@ -1,6 +1,6 @@
 //! The panes with their tabs, path line and reading view.
 
-use super::{chip, icon, icon_button, kind_icon, menu, menu_row};
+use super::{chip, icon, icon_button, kind_icon};
 use crate::app::{Ned, Tab};
 use gpui_kit::component::input::Input;
 use crate::theme::Palette;
@@ -161,7 +161,15 @@ impl Ned {
                     .text_color(if on { p.text } else { p.muted })
                     .when(on, |d| d.bg(p.editor))
                     .when(!on, |d| d.border_b_1())
-                    .child(icon(if changed { IconName::GitCompare } else if matches!(tab, Tab::Asset(_)) { IconName::Image } else if matches!(tab, Tab::File(_)) { IconName::File } else { kind_icon(kind) }, if on && focused { p.text } else { p.muted }))
+                    .child({
+                        let colour = if on && focused { p.text } else { p.muted };
+                        match tab {
+                            _ if changed => icon(IconName::GitCompare, colour),
+                            Tab::Asset(_) => self.path_icon(path, IconName::Image, colour, p),
+                            Tab::File(_) => self.path_icon(path, IconName::File, colour, p),
+                            _ => self.path_icon(path, kind_icon(kind), colour, p),
+                        }
+                    })
                     .child(title)
                     .when(self.dirty(path), |d| d.child(div().size(rems(6./14.)).rounded_full().bg(p.yellow)))
                     .child(chip(("close", index * 1000 + i), false, p).px_0p5().when(!on, |d| d.invisible().group_hover("tab", |s| s.visible())).child(icon(IconName::X, p.muted)).on_click(cx.listener(move |this, _, window, cx| {
@@ -378,35 +386,9 @@ impl Ned {
             }
             cx.notify();
         })));
-        let open = self.tag_menu == Some(id) && self.focused == pane;
-        bar = bar.child(super::hint(icon_button(("add-tag", pane), IconName::Tag, open, p), "Tags").on_click(cx.listener(move |this, _, _, cx| {
-            this.tag_menu = if this.tag_menu == Some(id) { None } else { Some(id) };
-            cx.notify();
-        })));
-        if !open {
-            return bar;
-        }
-        let mut choices: Vec<String> = self.world.tag_colours.iter().map(|t| t.0.clone()).collect();
-        choices.extend(self.world.all_tags().into_iter().map(|t| t.0));
-        choices.extend(["red", "orange", "yellow", "green", "blue", "purple"].map(String::from));
-        let mut seen = std::collections::HashSet::new();
-        choices.retain(|t| seen.insert(t.clone()));
-        let mut list = menu(p).top(rems(24./14.)).right(px(0.)).text_color(p.text);
-        for (i, tag) in choices.into_iter().enumerate() {
-            let on = note.tags.contains(&tag);
-            let colour = p.named(self.world.tag_colour(&tag));
-            list = list.child(
-                menu_row(("choose-tag", pane * 1000 + i), on, p)
-                    .child(div().size(rems(6./14.)).rounded_full().bg(colour))
-                    .child(tag.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_tag(id, &tag, cx))),
-            );
-        }
-        // Drawn late, so the text of the note does not cover it.
-        bar.child(deferred(list.on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            this.tag_menu = None;
-            cx.notify();
-        }))))
+        let (tagged, styled) = (note.path.clone(), note.path.clone());
+        bar = bar.child(super::hint_key(icon_button(("add-look", pane), IconName::Palette, false, p), "Icon and colour", crate::SetIcon).on_click(cx.listener(move |this, _, window, cx| this.pick_look(styled.clone(), window, cx))));
+        bar.child(super::hint_key(icon_button(("add-tag", pane), IconName::Tag, false, p), "Tags", crate::EditTags).on_click(cx.listener(move |this, _, window, cx| this.pick_tags(tagged.clone(), window, cx))))
     }
 
     /// Switches a Markdown file between its reading view and its source.
