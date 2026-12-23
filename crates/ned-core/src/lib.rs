@@ -6,6 +6,7 @@ pub mod fold;
 pub mod force;
 pub mod front;
 pub mod git;
+pub mod history;
 pub mod lanes;
 pub mod md;
 pub mod names;

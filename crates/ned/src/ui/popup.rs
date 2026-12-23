@@ -22,6 +22,7 @@ impl Ned {
     }
 
     pub fn open_popup_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.remember(&tab);
         if let Some(i) = self.popups.iter().position(|p| p.tab == tab) {
             let popup = self.popups.remove(i);
             self.popups.push(popup);

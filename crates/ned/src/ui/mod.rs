@@ -12,13 +12,14 @@ mod pickers;
 pub mod web;
 pub mod popup;
 mod scenes;
+mod search;
+pub use search::COMMANDS;
 mod right;
 
 use crate::app::{BottomTab, Ned, ViewMenu};
 use crate::theme::Palette;
 use crate::{OpenNote, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{Icon, Sizable as _, TitleBar};
 use gpui_kit::prelude::*;
@@ -211,6 +212,7 @@ impl Ned {
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| this.pick(ViewMenu::Theme, window, cx))),
                 )
+                .child(hint_key(icon_button("title-settings", IconName::Settings, self.settings_open, p), "Settings", crate::OpenSettings).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::OpenSettings), cx)))
                 .child(hint_key(icon_button("title-search", IconName::Search, false, p), "Search", crate::Search).on_click(cx.listener(|this, _, window, cx| this.open_search("", window, cx)))),
         )
     }
@@ -369,94 +371,6 @@ impl Ned {
         bar.child(hint_key(status_button("toggle-left", IconName::PanelLeft, false, p), "Left panel", ToggleLeft).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleLeft), cx)))
             .child(hint_key(status_button("toggle-right", IconName::PanelRight, false, p), "Right panel", ToggleRight).on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleRight), cx)))
     }
-
-    fn search_overlay(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let results = self.search_results(cx);
-        let count = results.len();
-        let mut list = div().flex().flex_col().p_1();
-        if results.is_empty() {
-            list = list.child(div().px_2().py_1().text_color(p.muted).child("No match"));
-        }
-        // For a hit in the text, show the line that has the words.
-        let words: Vec<String> = self.search.read(cx).value().to_lowercase().split_whitespace().filter(|w| !w.starts_with('#') && w.len() > 1).map(String::from).collect();
-        let words = words.join(" ");
-        for (i, hit) in results.into_iter().enumerate() {
-            let id = match hit {
-                crate::app::Hit::Note(id) => id,
-                crate::app::Hit::File(path) => {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let folder = path.parent().and_then(|f| f.strip_prefix(&self.world.root).ok()).map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
-                    list = list.child(
-                        row(("result", i), p)
-                            .h(rems(HEAD))
-                            .when(i == self.selected, |d| d.bg(p.active))
-                            .child(icon(IconName::File, p.muted))
-                            .child(name)
-                            .child(div().flex_1())
-                            .child(div().text_sm().text_color(p.muted).child(folder))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.selected = i;
-                                this.accept_search(false, window, cx);
-                            })),
-                    );
-                    continue;
-                }
-            };
-            let note = self.world.note(id);
-            let named = note.title.to_lowercase().contains(&words) || note.aliases.iter().any(|a| a.to_lowercase().contains(&words));
-            let line = (!named).then(|| note.text.lines().find(|l| l.to_lowercase().contains(&words))).flatten();
-            let line: Option<String> = line.map(|l| ned_core::md::plain(l.trim_start_matches(['-', '#', '|', ' '])).chars().take(48).collect());
-            list = list.child(
-                row(("result", i), p)
-                    .h(rems(HEAD))
-                    .when(i == self.selected, |d| d.bg(p.active))
-                    .child(icon(kind_icon(note.kind), p.muted))
-                    .child(note.title.clone())
-                    .child(tag_dots(&self.world, id, p))
-                    .children(line.map(|l| div().min_w_0().overflow_hidden().text_sm().text_color(p.muted).child(l)))
-                    .child(div().flex_1())
-                    .child(div().text_sm().text_color(p.muted).child(note.kind.title()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.selected = i;
-                        this.accept_search(false, window, cx);
-                    })),
-            );
-        }
-        div()
-            .id("shade")
-            .absolute()
-            .inset_0()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(rems(72./14.))
-            .occlude()
-            .on_click(cx.listener(|this, _, window, cx| this.close_search(window, cx)))
-            .child(
-                div()
-                    .id("search")
-                    .w(rems(560./14.))
-                    .bg(p.panel)
-                    .border_1()
-                    .border_color(p.border)
-                    .rounded_lg()
-                    .shadow_lg()
-                    .overflow_hidden()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .capture_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        match event.keystroke.key.as_str() {
-                            "down" => this.selected = (this.selected + 1).min(count.saturating_sub(1)),
-                            "up" => this.selected = this.selected.saturating_sub(1),
-                            "escape" => this.close_search(window, cx),
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .child(div().p_1().border_b_1().border_color(p.border).child(Input::new(&self.search).appearance(false)))
-                    .child(list),
-            )
-    }
 }
 
 impl Render for Ned {
@@ -466,6 +380,7 @@ impl Render for Ned {
             self.focus.focus(window, cx);
         }
         let p = self.palette(cx);
+        self.keep_session();
         self.viewport = window.viewport_size();
         crate::theme::set_body_size(self.text_size);
         self.load_views(window, cx);
@@ -510,7 +425,8 @@ impl Render for Ned {
             .when_some(self.view_menu, |d, which| d.child(self.view_choices(which, p, cx)))
             .children(self.popup_views(p, cx))
             .children(self.row_menu.clone().map(|(path, at)| self.row_choices(path, at, p, cx)))
-            .when(self.search_open, |d| d.child(self.search_overlay(p, cx)));
+            .when(self.settings_open, |d| d.child(self.settings_panel(p, cx)));
+        let root = if self.search_open { root.child(self.search_overlay(p, window, cx)) } else { root };
         self.actions(root, cx)
     }
 }

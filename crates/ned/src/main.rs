@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, Save, ToggleSource, Checkpoint, PickTheme, NextTab, PrevTab, ShowTerminal, ShowTimeline, ShowGitGraph, ShowScenes, ShowTravel, ShowAssets, ShowLinks, ShowChanges, ShowHistory, ShowWorld, ShowFiles, NewNote, PickProject, PickBranch, Commands, OpenSettings, ReopenTab, CloseOtherTabs, CopyLink, Reveal, ClearHistory]);
 
 /// Sent by the fold mark of a heading.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
@@ -58,6 +58,12 @@ fn main() {
         cx.bind_keys([
             KeyBinding::new("cmd-k", Search, None),
             KeyBinding::new("cmd-p", Search, None),
+            KeyBinding::new("cmd-shift-f", Search, None),
+            KeyBinding::new("cmd-shift-p", Commands, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
+            KeyBinding::new("cmd-shift-t", ReopenTab, None),
+            KeyBinding::new("cmd-shift-c", CopyLink, None),
+            KeyBinding::new("cmd-alt-r", Reveal, None),
             KeyBinding::new("cmd-j", ToggleBottom, None),
             KeyBinding::new("cmd-r", ToggleRight, None),
             KeyBinding::new("cmd-b", ToggleLeft, None),
@@ -102,7 +108,7 @@ fn main() {
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.set_menus(vec![
-            Menu { name: "ned".into(), items: vec![MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Save", Save), MenuItem::action("Checkpoint: Commit All", Checkpoint), MenuItem::action("Show Source", ToggleSource), MenuItem::action("Quit ned", Quit)], disabled: false },
+            Menu { name: "ned".into(), items: vec![MenuItem::action("Settings…", OpenSettings), MenuItem::action("Command Palette…", Commands), MenuItem::separator(), MenuItem::action("Open Folder…", OpenFolder), MenuItem::action("Save", Save), MenuItem::action("Checkpoint: Commit All", Checkpoint), MenuItem::action("Show Source", ToggleSource), MenuItem::action("Quit ned", Quit)], disabled: false },
             Menu {
                 name: "View".into(),
                 items: vec![

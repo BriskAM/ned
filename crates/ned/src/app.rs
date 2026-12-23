@@ -3,11 +3,12 @@
 use crate::theme::Palette;
 use crate::ui::map::MapView;
 use crate::ui::popup::Popup;
-use crate::{NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::{ClearHistory, CloseOtherTabs, Commands, CopyLink, OpenSettings, ReopenTab, Reveal, NewNote, PickBranch, PickProject, ShowAssets, ShowChanges, ShowFiles, ShowGitGraph, ShowHistory, ShowLinks, ShowScenes, ShowTerminal, ShowTimeline, ShowTravel, ShowWorld, Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, UiZoomIn, UiZoomOut, UiZoomReset, PickTheme, Save, ToggleSource, Checkpoint, Quit, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
 use gpui_libghostty::{TerminalColor, TerminalOptions, TerminalTheme};
+use ned_core::history::History;
 use ned_core::{GroupBy, Id, Kind, View, World, git};
 use notify::Watcher as _;
 use std::collections::HashSet;
@@ -34,6 +35,16 @@ pub enum Tab {
 pub enum Hit {
     Note(Id),
     File(PathBuf),
+    /// A line of the command list, by its number.
+    Command(usize),
+    /// A search that was made before.
+    Query(String),
+}
+
+/// One line of the search box, and the heading that it is under.
+pub struct Found {
+    pub section: String,
+    pub hit: Hit,
 }
 
 #[derive(Default)]
@@ -142,6 +153,14 @@ pub struct Ned {
     pub search_open: bool,
     pub search: Entity<InputState>,
     pub selected: usize,
+    pub search_scroll: ScrollHandle,
+    pub options: crate::settings::Options,
+    pub history: History,
+    pub settings_open: bool,
+    /// Closed tabs, for bringing them back.
+    closed: Vec<(usize, Tab)>,
+    /// The open tabs as they were last kept.
+    session: String,
     /// The search box of the open picker.
     pub picker: Entity<InputState>,
     pub commit_message: Entity<InputState>,
@@ -233,7 +252,7 @@ impl Ned {
             eprintln!("ned: {error:#}");
             std::process::exit(2);
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, f file, #tag"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. > command, c character, l location, f file, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
         let picker = cx.new(|cx| InputState::new(window, cx).placeholder("Search…"));
         let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
@@ -299,6 +318,12 @@ impl Ned {
             search_open: false,
             search,
             selected: 0,
+            search_scroll: Default::default(),
+            options: crate::settings::options(),
+            history: Default::default(),
+            settings_open: false,
+            closed: Vec::new(),
+            session: String::new(),
             commit_message,
             git: GitData::default(),
             webs: Default::default(),
@@ -358,16 +383,7 @@ impl Ned {
         };
         crate::settings::set_recent(&this.world.root);
         this.watch(cx);
-        let first = this
-            .world
-            .notes
-            .iter()
-            .find(|n| n.kind == Kind::Chapter)
-            .or_else(|| this.world.notes.first())
-            .map(|n| n.path.clone());
-        if let Some(path) = first {
-            this.open_tab(Tab::Note(path), cx);
-        }
+        this.arrive(cx);
         this.start_terminal(window, cx);
         let me = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
@@ -382,6 +398,160 @@ impl Ned {
             .unwrap_or(true)
         });
         this
+    }
+
+    /// Reads what is kept for this world, and opens its first tabs.
+    fn arrive(&mut self, cx: &mut Context<Self>) {
+        self.history = History::parse(&crate::settings::read_world("history", &self.world.root));
+        if self.options.restore {
+            self.restore(cx);
+        }
+        if self.panes.iter().all(|p| p.tabs.is_empty()) {
+            let notes = &self.world.notes;
+            let first = notes.iter().find(|n| n.kind == Kind::Chapter).or_else(|| notes.first()).map(|n| n.path.clone());
+            if let Some(path) = first {
+                self.panes[0].show(Tab::Note(path));
+                self.refresh_git(cx);
+            }
+        }
+    }
+
+    /// The open tabs as lines of text.
+    fn session_text(&self) -> String {
+        let mut out = String::new();
+        if self.vertical_split {
+            out.push_str("down\n");
+        }
+        for (i, pane) in self.panes.iter().enumerate() {
+            for (j, tab) in pane.tabs.iter().enumerate() {
+                let (kind, path) = match tab {
+                    Tab::Note(path) => ('n', path),
+                    Tab::Asset(path) => ('a', path),
+                    Tab::File(path) => ('f', path),
+                    Tab::Diff { .. } => continue,
+                };
+                let inside = path.strip_prefix(&self.world.root).unwrap_or(path);
+                out.push_str(&format!("{i}\t{}\t{kind}\t{}\n", u8::from(j == pane.active), inside.display()));
+            }
+        }
+        out
+    }
+
+    /// Keeps the open tabs, when they changed.
+    pub fn keep_session(&mut self) {
+        let now = self.session_text();
+        if now != self.session {
+            crate::settings::write_world("session", &self.world.root, now.clone());
+            self.session = now;
+        }
+    }
+
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        let text = crate::settings::read_world("session", &self.world.root);
+        let mut panes: Vec<Pane> = Vec::new();
+        for line in text.lines() {
+            if line == "down" {
+                self.vertical_split = true;
+                continue;
+            }
+            let mut parts = line.splitn(4, '\t');
+            let (Some(pane), Some(active), Some(kind), Some(path)) = (parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+            let Ok(pane) = pane.parse::<usize>() else { continue };
+            let path = self.world.root.join(path);
+            // A file that is gone stays gone. A travel place has no file.
+            let known = path.exists() || self.world.find_path(&path).is_some();
+            if pane > 1 || !known {
+                continue;
+            }
+            while panes.len() <= pane {
+                panes.push(Pane::default());
+            }
+            let tabs = &mut panes[pane];
+            tabs.tabs.push(match kind {
+                "n" => Tab::Note(path),
+                "a" => Tab::Asset(path),
+                _ => Tab::File(path),
+            });
+            if active == "1" {
+                tabs.active = tabs.tabs.len() - 1;
+            }
+        }
+        panes.retain(|p| !p.tabs.is_empty());
+        if !panes.is_empty() {
+            self.panes = panes;
+            self.focused = 0;
+            self.refresh_git(cx);
+        }
+    }
+
+    pub fn reopen_tab(&mut self, cx: &mut Context<Self>) {
+        while let Some((pane, tab)) = self.closed.pop() {
+            let gone = matches!(&tab, Tab::Note(p) | Tab::Asset(p) | Tab::File(p) if !p.exists() && self.world.find_path(p).is_none());
+            if !gone {
+                self.focused = pane.min(self.panes.len() - 1);
+                self.open_tab(tab, cx);
+                return;
+            }
+        }
+        self.say("No closed tab to open.", cx);
+    }
+
+    pub fn close_others(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let pane = self.focused;
+        let keep = self.panes[pane].active;
+        let tabs = &self.panes[pane].tabs;
+        let lost: Vec<PathBuf> = tabs.iter().enumerate().filter(|(i, _)| *i != keep).filter_map(|(_, t)| self.unsaved_in(Some(t))).collect();
+        self.settle(lost, window, cx, move |this, _, cx| {
+            for i in (0..this.panes[pane].tabs.len()).rev() {
+                if i != keep {
+                    let tab = this.panes[pane].tabs.remove(i);
+                    this.closed.push((pane, tab));
+                }
+            }
+            this.panes[pane].active = 0;
+            this.refresh_git(cx);
+            cx.notify();
+        });
+    }
+
+    /// Notes one note or file that you opened.
+    pub fn remember(&mut self, tab: &Tab) {
+        let (Tab::Note(path) | Tab::Asset(path) | Tab::File(path)) = tab else { return };
+        if !self.options.remember {
+            return;
+        }
+        let inside = path.strip_prefix(&self.world.root).unwrap_or(path).to_string_lossy().into_owned();
+        self.history.opened(&inside, now());
+        crate::settings::write_world("history", &self.world.root, self.history.text());
+    }
+
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history = History::default();
+        crate::settings::write_world("history", &self.world.root, String::new());
+        self.say("Search history cleared.", cx);
+    }
+
+    pub fn set_options(&mut self, options: crate::settings::Options, cx: &mut Context<Self>) {
+        self.options = options;
+        crate::settings::set_options(options);
+        cx.notify();
+    }
+
+    /// Copies a `[[link]]` to the open note, or the path of another file.
+    pub fn copy_link(&mut self, cx: &mut Context<Self>) {
+        let text = match (self.current(), self.current_file()) {
+            (Some(id), _) => format!("[[{}]]", self.world.note(id).title),
+            (None, Some(path)) => path.strip_prefix(&self.world.root).unwrap_or(&path).display().to_string(),
+            _ => return,
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        self.say(format!("Copied {text}"), cx);
+    }
+
+    pub fn reveal(&mut self) {
+        if let Some(path) = self.current_file() {
+            crate::media::show_in_finder(&path);
+        }
     }
 
     pub fn palette(&self, cx: &App) -> Palette {
@@ -548,6 +718,7 @@ impl Ned {
     }
 
     pub fn open_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.remember(&tab);
         let pane = &mut self.panes[self.focused];
         if let Some(old) = pane.tab().cloned() {
             if old != tab {
@@ -636,7 +807,11 @@ impl Ned {
     pub fn close_tab(&mut self, pane: usize, index: usize, cx: &mut Context<Self>) {
         let p = &mut self.panes[pane];
         if index < p.tabs.len() {
-            p.tabs.remove(index);
+            let tab = p.tabs.remove(index);
+            self.closed.push((pane, tab));
+            if self.closed.len() > 30 {
+                self.closed.remove(0);
+            }
             if p.active >= index && p.active > 0 {
                 p.active -= 1;
             }
@@ -664,6 +839,9 @@ impl Ned {
 
     pub fn open_search(&mut self, prefix: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.settings_open = false;
+        self.view_menu = None;
+        self.search_scroll.scroll_to_item(0);
         self.find_files();
         self.selected = 0;
         let prefix = prefix.to_string();
@@ -708,35 +886,84 @@ impl Ned {
         self.found_files = found;
     }
 
-    /// Notes, then other files, that match the search text. `f ` keeps files.
-    pub fn search_results(&self, cx: &App) -> Vec<Hit> {
+    /// The lines of the search box. `>` lists commands and `f ` keeps files.
+    /// With no text, what you did lately comes first.
+    pub fn search_results(&self, cx: &App) -> Vec<Found> {
         let value = self.search.read(cx).value();
         let typed = value.trim_start().to_lowercase();
+        let found = |section: &str, hit| Found { section: section.into(), hit };
+        if let Some(rest) = typed.strip_prefix('>') {
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            return crate::ui::COMMANDS.iter().enumerate().filter(|(_, c)| words.iter().all(|w| c.0.to_lowercase().contains(w))).map(|(i, _)| found("Commands", Hit::Command(i))).collect();
+        }
+        if typed.trim().is_empty() {
+            return self.search_start();
+        }
         let only_files = typed.strip_prefix("f ");
         let mut notes = if only_files.is_some() { Vec::new() } else { self.note_hits(cx) };
         let query = only_files.unwrap_or(&typed).trim();
         // A kind letter or a tag asks for notes only.
-        let for_notes = only_files.is_none() && (query.is_empty() || query.contains('#') || ["c ", "l ", "e ", "o ", "p "].iter().any(|k| query.starts_with(k)));
-        let mut files: Vec<(u8, &PathBuf)> = Vec::new();
+        let for_notes = only_files.is_none() && (query.contains('#') || ["c ", "l ", "e ", "o ", "p "].iter().any(|k| query.starts_with(k)));
+        let mut files: Vec<(u8, u32, &PathBuf)> = Vec::new();
         if !for_notes {
+            let now = now();
             files = self
                 .found_files
                 .iter()
                 .filter_map(|path| {
                     let name = path.file_name()?.to_string_lossy().to_lowercase();
-                    let inside = path.strip_prefix(&self.world.root).unwrap_or(path).to_string_lossy().to_lowercase();
-                    let rank = if name.starts_with(query) { 0 } else if name.contains(query) { 1 } else if inside.contains(query) { 2 } else { return None };
-                    Some((rank, path))
+                    let inside = path.strip_prefix(&self.world.root).unwrap_or(path).to_string_lossy();
+                    let score = self.history.score(&inside, now);
+                    let rank = if name.starts_with(query) { 0 } else if name.contains(query) { 1 } else if inside.to_lowercase().contains(query) { 2 } else { return None };
+                    Some((rank, u32::MAX - score, path))
                 })
                 .collect();
             files.sort();
         }
         notes.truncate(14 - files.len().min(4));
         let room = 14 - notes.len();
-        notes.into_iter().map(Hit::Note).chain(files.into_iter().take(room).map(|f| Hit::File(f.1.clone()))).collect()
+        let first = notes.first().copied();
+        let mut out: Vec<Found> = notes.iter().map(|&id| found("", Hit::Note(id))).collect();
+        out.extend(files.into_iter().take(room).map(|f| found("", Hit::File(f.2.clone()))));
+        if let Some(id) = first {
+            let title = format!("Related to {}", self.world.note(id).title);
+            let near = ned_core::history::related(&self.world, id, &self.history, now());
+            out.extend(near.into_iter().filter(|n| !notes.contains(n)).take(5).map(|n| found(&title, Hit::Note(n))));
+        }
+        let before = self.history.queries.iter().filter(|q| q.to_lowercase().starts_with(&typed) && q.to_lowercase() != typed.trim());
+        out.extend(before.take(2).map(|q| found("Searched before", Hit::Query(q.clone()))));
+        out
     }
 
-    /// Notes that match the search text, best first.
+    /// What the search box shows before you type.
+    fn search_start(&self) -> Vec<Found> {
+        let found = |section: &str, hit| Found { section: section.into(), hit };
+        let mut out: Vec<Found> = self.history.queries.iter().take(4).map(|q| found("Recent searches", Hit::Query(q.clone()))).collect();
+        let current = self.current();
+        let mut shown: HashSet<Id> = current.into_iter().collect();
+        for open in &self.history.opens {
+            if shown.len() > 6 {
+                break;
+            }
+            let path = self.world.root.join(&open.path);
+            match self.world.find_path(&path) {
+                Some(id) if shown.insert(id) => out.push(found("Recently opened", Hit::Note(id))),
+                None if path.is_file() => out.push(found("Recently opened", Hit::File(path))),
+                _ => {}
+            }
+        }
+        if let Some(id) = current {
+            let title = format!("Related to {}", self.world.note(id).title);
+            let near = ned_core::history::related(&self.world, id, &self.history, now());
+            out.extend(near.into_iter().filter(|&n| shown.insert(n)).take(6).map(|n| found(&title, Hit::Note(n))));
+        }
+        let room = 14usize.saturating_sub(out.len());
+        out.extend(self.world.notes.iter().filter(|n| !shown.contains(&n.id)).take(room).map(|n| found("Notes", Hit::Note(n.id))));
+        out
+    }
+
+    /// Notes that match the search text, best first. Of equal matches, those
+    /// you open most come first.
     fn note_hits(&self, cx: &App) -> Vec<Id> {
         let value = self.search.read(cx).value();
         let mut query = value.trim_start().to_lowercase();
@@ -752,7 +979,8 @@ impl Ned {
         let (tags, words): (Vec<&str>, Vec<&str>) = query.split_whitespace().partition(|w| w.starts_with('#'));
         let query = words.join(" ");
         let query = query.as_str();
-        let mut hits: Vec<(u8, &str, Id)> = self
+        let now = now();
+        let mut hits: Vec<(u8, u32, &str, Id)> = self
             .world
             .notes
             .iter()
@@ -769,25 +997,40 @@ impl Ned {
                 } else {
                     return None;
                 };
-                Some((rank, n.title.as_str(), n.id))
+                let score = self.history.score(&n.path.strip_prefix(&self.world.root).unwrap_or(&n.path).to_string_lossy(), now);
+                Some((rank, u32::MAX - score, n.title.as_str(), n.id))
             })
             .collect();
         hits.sort();
-        hits.into_iter().take(14).map(|h| h.2).collect()
+        hits.into_iter().take(14).map(|h| h.3).collect()
     }
 
     pub fn accept_search(&mut self, split: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.search_open {
             return;
         }
-        let results = self.search_results(cx);
-        if let Some(hit) = results.get(self.selected).cloned() {
-            self.close_search(window, cx);
-            match hit {
-                Hit::Note(id) if split => self.open_popup(id, cx),
-                Hit::Note(id) => self.open(id, cx),
-                Hit::File(path) => self.open_path(path, split, cx),
-            }
+        let Some(hit) = self.search_results(cx).into_iter().nth(self.selected).map(|f| f.hit) else { return };
+        if let Hit::Query(query) = hit {
+            self.selected = 0;
+            self.search.update(cx, |input, cx| {
+                input.set_value(query, window, cx);
+                input.focus(window, cx);
+            });
+            cx.notify();
+            return;
+        }
+        let query = self.search.read(cx).value().to_string();
+        if self.options.remember && !query.trim_start().starts_with('>') {
+            self.history.searched(&query);
+            crate::settings::write_world("history", &self.world.root, self.history.text());
+        }
+        self.close_search(window, cx);
+        match hit {
+            Hit::Note(id) if split => self.open_popup(id, cx),
+            Hit::Note(id) => self.open(id, cx),
+            Hit::File(path) => self.open_path(path, split, cx),
+            Hit::Command(i) => window.dispatch_action((crate::ui::COMMANDS[i].1)(), cx),
+            Hit::Query(_) => {}
         }
     }
 
@@ -836,7 +1079,8 @@ impl Ned {
                     waiting = None;
                     let Ok(root) = this.read_with(cx, |this, _| this.world.root.clone()) else { return };
                     // Picture runs leave the repository alone.
-                    if !cfg!(feature = "shot") || std::env::var_os("NED_EDIT").is_some() {
+                    let wanted = this.read_with(cx, |this, _| this.options.checkpoints).unwrap_or(false);
+                    if wanted && (!cfg!(feature = "shot") || std::env::var_os("NED_EDIT").is_some()) {
                         let _ = cx.background_spawn(async move { git::snapshot(&root) }).await;
                         let _ = this.update(cx, |this, cx| this.refresh_git(cx));
                     }
@@ -1022,7 +1266,7 @@ impl Ned {
 
     /// The terminal is a native layer, so it hides when something covers it.
     pub fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open && !self.popup_over_terminal();
+        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open && !self.settings_open && !self.popup_over_terminal();
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, _| terminal.set_visible(visible));
         }
@@ -1067,7 +1311,7 @@ impl Ned {
     }
 
     /// Zooms the map in front, or else the text.
-    fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+    pub fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
         let front = self.popups.last().map(|p| (100 + self.popups.len() - 1, p.tab.clone())).or_else(|| self.pane().tab().map(|t| (self.focused, t.clone())));
         if let Some((slot, Tab::Note(path))) = front {
             if let Some(map) = self.world.find_path(&path).filter(|&id| self.shows_map(id)).and_then(|id| self.world.map(id)) {
@@ -1145,9 +1389,8 @@ impl Ned {
         self.focused = 0;
         self.watch(cx);
         crate::settings::set_recent(&self.world.root);
-        if let Some(id) = self.world.notes.first().map(|n| n.id) {
-            self.open(id, cx);
-        }
+        self.closed.clear();
+        self.arrive(cx);
         self.refresh_git(cx);
         cx.notify();
     }
@@ -1157,9 +1400,29 @@ impl Ned {
         root.on_action(cx.listener(|this, _: &Search, window, cx| {
             if this.search_open { this.close_search(window, cx) } else { this.open_search("", window, cx) }
         }))
+        .on_action(cx.listener(|this, _: &Commands, window, cx| {
+            if this.search_open { this.close_search(window, cx) } else { this.open_search(">", window, cx) }
+        }))
+        .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
+            this.settings_open = !this.settings_open;
+            this.search_open = false;
+            this.view_menu = None;
+            this.focus.focus(window, cx);
+            this.sync_terminal(cx);
+            cx.notify();
+        }))
+        .on_action(cx.listener(|this, _: &ReopenTab, _, cx| this.reopen_tab(cx)))
+        .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| this.close_others(window, cx)))
+        .on_action(cx.listener(|this, _: &CopyLink, _, cx| this.copy_link(cx)))
+        .on_action(cx.listener(|this, _: &Reveal, _, _| this.reveal()))
+        .on_action(cx.listener(|this, _: &ClearHistory, _, cx| this.clear_history(cx)))
         .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
             if this.search_open {
                 this.close_search(window, cx)
+            } else if this.settings_open {
+                this.settings_open = false;
+                this.sync_terminal(cx);
+                cx.notify();
             } else if this.noting.is_some() || this.naming.is_some() || this.new_menu || this.row_menu.is_some() || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
                 this.noting = None;
                 this.naming = None;
@@ -1254,4 +1517,9 @@ impl Ned {
             }
         }))
     }
+}
+
+/// Seconds since 1970.
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }

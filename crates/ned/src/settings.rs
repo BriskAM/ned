@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 pub const TEXT: f32 = 14.;
 
 fn file(name: &str) -> Option<PathBuf> {
-    // Picture runs always start the same way.
+    // Picture runs always start the same way, unless they are given a place.
     if cfg!(feature = "shot") {
-        return None;
+        return Some(PathBuf::from(std::env::var_os("NED_HOME")?).join(name));
     }
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/ned").join(name))
 }
@@ -68,4 +68,47 @@ pub fn theme() -> Option<String> {
 
 pub fn set_theme(name: &str) {
     write("theme", format!("{name}\n"));
+}
+
+/// The choices of the settings panel.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Options {
+    /// Open the tabs that were open the last time.
+    pub restore: bool,
+    /// Commit a hidden checkpoint when files change.
+    pub checkpoints: bool,
+    /// Keep what you search for and open.
+    pub remember: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { restore: true, checkpoints: true, remember: true }
+    }
+}
+
+pub fn options() -> Options {
+    let text = file("options").and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let on = |name: &str| !text.lines().any(|l| l.split_once(' ') == Some((name, "off")));
+    Options { restore: on("restore"), checkpoints: on("checkpoints"), remember: on("remember") }
+}
+
+pub fn set_options(o: Options) {
+    let word = |on| if on { "on" } else { "off" };
+    write("options", format!("restore {}\ncheckpoints {}\nremember {}\n", word(o.restore), word(o.checkpoints), word(o.remember)));
+}
+
+/// The file name for what belongs to one world folder.
+fn of_world(kind: &str, world: &Path) -> String {
+    // FNV-1a, so the name stays the same from one version of ned to the next.
+    let hash = world.as_os_str().as_encoded_bytes().iter().fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    format!("{kind}/{hash:016x}")
+}
+
+pub fn read_world(kind: &str, world: &Path) -> String {
+    file(&of_world(kind, world)).and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default()
+}
+
+pub fn write_world(kind: &str, world: &Path, text: String) {
+    write(&of_world(kind, world), text);
 }

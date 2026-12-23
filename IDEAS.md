@@ -94,3 +94,6 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | The map as a graph: true places, distances on the lines | done |
 | Guide lines in the tree, hints with shortcuts | done |
 | Graph physics like Obsidian: repulsion, springs, gravity by links | done |
+| Settings panel and command list | done |
+| Search that remembers, with related notes | done |
+| Tabs that come back, closed tabs that reopen, more shortcuts | done |
