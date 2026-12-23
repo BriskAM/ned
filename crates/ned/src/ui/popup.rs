@@ -1,0 +1,141 @@
+//! Small floating windows. A link opens one, and a link in it opens the next.
+
+use super::{icon, icon_button, kind_icon};
+use crate::app::{Ned, Tab};
+use crate::theme::Palette;
+use gpui_kit::assets::IconName;
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+const WIDTH: f32 = 540.;
+const HEIGHT: f32 = 460.;
+const MOST: usize = 8;
+
+pub struct Popup {
+    pub tab: Tab,
+    pub at: Point<Pixels>,
+}
+
+impl Ned {
+    pub fn open_popup(&mut self, id: ned_core::Id, cx: &mut Context<Self>) {
+        let tab = Tab::Note(self.world.note(id).path.clone());
+        if let Some(i) = self.popups.iter().position(|p| p.tab == tab) {
+            let popup = self.popups.remove(i);
+            self.popups.push(popup);
+        } else {
+            if self.popups.len() == MOST {
+                self.popups.remove(0);
+            }
+            let step = self.popups.len() as f32 * 28.;
+            let left = (f32::from(self.viewport.width) - WIDTH) / 2. + 40. + step;
+            self.popups.push(Popup { tab, at: point(px(left.max(20.)), px(76. + step)) });
+        }
+        self.sync_terminal(cx);
+        cx.notify();
+    }
+
+    pub fn close_popup(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.popups.len() {
+            self.popups.remove(index);
+            self.sync_terminal(cx);
+            cx.notify();
+        }
+    }
+
+    /// Moves a popup into a tab of the focused pane.
+    pub fn popup_to_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.popups.len() {
+            let popup = self.popups.remove(index);
+            self.open_tab(popup.tab, cx);
+            self.sync_terminal(cx);
+        }
+    }
+
+    pub(super) fn popup_views(&self, p: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let height = HEIGHT.min(f32::from(self.viewport.height) - 120.);
+        let mut out = Vec::new();
+        for (i, popup) in self.popups.iter().enumerate() {
+            let Tab::Note(path) = &popup.tab else { continue };
+            let Some(id) = self.world.find_path(path) else { continue };
+            let note = self.world.note(id);
+            let head = div()
+                .id(("popup-head", i))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .h(px(30.))
+                .pl_2p5()
+                .pr_1()
+                .bg(p.panel)
+                .border_b_1()
+                .border_color(p.border)
+                .cursor_move()
+                .on_mouse_down(MouseButton::Left, cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    // The dragged popup comes to the front.
+                    let popup = this.popups.remove(i);
+                    let grab = event.position - popup.at;
+                    this.popups.push(popup);
+                    this.popup_drag = Some(grab);
+                    cx.notify();
+                }))
+                .child(icon(kind_icon(note.kind), p.kind(note.kind)))
+                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(note.title.clone()))
+                .child(icon_button(("popup-tab", i), IconName::Maximize2, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.popup_to_tab(i, cx))))
+                .child(icon_button(("popup-close", i), IconName::X, false, p).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |this, _, _, cx| this.close_popup(i, cx))));
+            let body = self.note_body(100 + i, id, p, cx);
+            out.push(
+                div()
+                    .absolute()
+                    .left(popup.at.x)
+                    .top(popup.at.y)
+                    .w(px(WIDTH))
+                    .h(px(height))
+                    .flex()
+                    .flex_col()
+                    .bg(p.editor)
+                    .border_1()
+                    .border_color(p.border)
+                    .rounded_lg()
+                    .shadow_xl()
+                    .overflow_hidden()
+                    .occlude()
+                    .child(head)
+                    .child(div().flex_1().min_h_0().child(body))
+                    .into_any_element(),
+            );
+        }
+        // While a popup is dragged, the whole window follows the pointer.
+        if let Some(grab) = self.popup_drag {
+            out.push(
+                div()
+                    .id("popup-drag")
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .cursor_move()
+                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if let Some(popup) = this.popups.last_mut() {
+                            popup.at = event.position - grab;
+                        }
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            this.popup_drag = None;
+                        }
+                        cx.notify();
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                        this.popup_drag = None;
+                        this.sync_terminal(cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
+    /// The terminal is a native layer and would draw over a popup.
+    pub fn popup_over_terminal(&self) -> bool {
+        self.popups.iter().any(|p| f32::from(p.at.y) + HEIGHT > f32::from(self.viewport.height) - 270.)
+    }
+}

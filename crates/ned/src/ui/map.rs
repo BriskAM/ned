@@ -1,5 +1,6 @@
 //! A map picture with its places on it. A click shows the way there from the
-//! start place, drawn over the picture.
+//! start place, drawn over the picture. Pinch or ⌘ scroll to zoom, scroll or
+//! drag to move.
 
 use super::bottom::hours;
 use super::{chip, icon};
@@ -9,10 +10,88 @@ use gpui_kit::assets::IconName;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use ned_core::{Id, map::Map, travel};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Where one map is looked at. `pan` moves the centred picture.
+#[derive(Clone, Copy)]
+pub struct MapView {
+    pub zoom: f32,
+    pub pan: (f32, f32),
+}
+
+impl Default for MapView {
+    fn default() -> MapView {
+        MapView { zoom: 1., pan: (0., 0.) }
+    }
+}
+
+/// The picture is drawn this wide, so that it stays sharp when zoomed.
+const DRAWN: f32 = 2400.;
+
+/// The SVG with a fixed large size on its root.
+fn enlarged(svg: &str, ratio: f32) -> Option<String> {
+    let start = svg.find("<svg")?;
+    let end = start + svg[start..].find('>')?;
+    let mut tag = svg[start..end].to_string();
+    let mut old = (None, None);
+    for (name, slot) in [(" width=", 0), (" height=", 1)] {
+        let Some(at) = tag.find(name) else { continue };
+        let from = at + name.len() + 1;
+        let quote = tag[from - 1..].chars().next()?;
+        let to = from + tag[from..].find(quote)?;
+        let value = tag[from..to].trim_end_matches("px").parse::<f32>().ok();
+        if slot == 0 { old.0 = value } else { old.1 = value }
+        tag.replace_range(at..=to, "");
+    }
+    if !tag.contains("viewBox") {
+        tag.push_str(&format!(" viewBox=\"0 0 {} {}\"", old.0?, old.1?));
+    }
+    tag.push_str(&format!(" width=\"{DRAWN}\" height=\"{}\"", (DRAWN / ratio).round()));
+    Some(format!("{}{tag}{}", &svg[..start], &svg[end..]))
+}
 
 impl Ned {
-    pub(super) fn map_view(&self, pane: usize, map: Map, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+    fn map_image(&self, path: &Path, ratio: f32) -> ImageSource {
+        let mut cache = self.map_images.borrow_mut();
+        let found = cache.get(path).cloned().or_else(|| {
+            let svg = enlarged(&std::fs::read_to_string(path).ok()?, ratio)?;
+            let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
+            cache.insert(path.to_path_buf(), image.clone());
+            Some(image)
+        });
+        match found {
+            Some(image) => image.into(),
+            None => path.to_path_buf().into(),
+        }
+    }
+
+    /// The box of the map, and the size of the picture at no zoom.
+    fn map_box(&self, pane: usize, ratio: f32) -> (Bounds<Pixels>, f32) {
+        let bounds = self.map_bounds.borrow().get(&pane).copied().unwrap_or(Bounds::new(point(px(0.), px(0.)), size(px(700.), px(500.))));
+        let fit = f32::from(bounds.size.width).min(f32::from(bounds.size.height) * ratio) * 0.98;
+        (bounds, fit.max(100.))
+    }
+
+    /// Zooms by `factor`, and keeps the point under `at` still.
+    pub fn zoom_map(&mut self, path: &PathBuf, pane: usize, ratio: f32, factor: f32, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let (bounds, fit) = self.map_box(pane, ratio);
+        let view = self.maps.entry(path.clone()).or_default();
+        let zoom = (view.zoom * factor).clamp(0.5, 12.);
+        let k = zoom / view.zoom;
+        let at = at.unwrap_or(bounds.center());
+        // From the middle of the box.
+        let (x, y) = (f32::from(at.x - bounds.center().x), f32::from(at.y - bounds.center().y));
+        debug_assert!(fit > 0.);
+        view.pan = (x - (x - view.pan.0) * k, y - (y - view.pan.1) * k);
+        view.zoom = zoom;
+        cx.notify();
+    }
+
+    pub(super) fn map_view(&self, pane: usize, note: Id, map: Map, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let world = &self.world;
+        let key = world.note(note).path.clone();
+        let view = self.maps.get(&key).copied().unwrap_or_default();
         let on_map = |id: Id| map.pins.iter().find(|pin| pin.0 == id);
         let from = self.origin().map(|id| travel::routed_place(world, &world.routes, id)).filter(|&id| on_map(id).is_some());
         let reach = from.map(|from| travel::reach(world, from, &[], self.month.as_deref()));
@@ -26,7 +105,12 @@ impl Ned {
             .map(|(a, b)| ((a.1, a.2), (b.1, b.2)))
             .collect();
         let line = p.accent;
-        let mut picture = div().relative().w_full().max_w(px(960.)).aspect_ratio(map.ratio).child(img(map.image.clone()).size_full().rounded_md()).child(
+        let ratio = map.ratio;
+        let (bounds, fit) = self.map_box(pane, ratio);
+        let width = fit * view.zoom;
+        let left = (f32::from(bounds.size.width) - width) / 2. + view.pan.0;
+        let top = (f32::from(bounds.size.height) - width / ratio) / 2. + view.pan.1;
+        let mut picture = div().absolute().left(px(left)).top(px(top)).w(px(width)).h(px(width / ratio)).child(img(self.map_image(&map.image, ratio)).size_full()).child(
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
@@ -64,9 +148,10 @@ impl Ned {
                 .child(world.note(id).title.clone())
                 .children(time.map(|t| div().text_color(p.muted).child(t)));
             // A place inside another pinned place, such as an inn in a town,
-            // gets a small dot. Its name shows when it is the one chosen.
+            // gets a small dot. So do all places of a crowded map until zoomed.
             let inside = world.links_from(id).iter().any(|e| e.label.eq_ignore_ascii_case("Part of") && on_map(e.to).is_some());
-            let label = (!inside || chosen || start).then_some(label);
+            let crowded = map.pins.len() > 24 && view.zoom < 2.;
+            let label = (!(inside || crowded) || chosen || start || view.zoom >= 2.).then_some(label);
             let path = world.note(id).path.clone();
             picture = picture.child(
                 div()
@@ -85,8 +170,12 @@ impl Ned {
                     .child(dot)
                     .children(label)
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        // The end of a drag is not a click.
+                        if this.map_moved {
+                            return;
+                        }
                         if event.modifiers().platform {
-                            this.open(id, cx);
+                            this.open_popup(id, cx);
                         } else {
                             this.travel_to = Some(path.clone());
                             cx.notify();
@@ -96,7 +185,7 @@ impl Ned {
         }
 
         let name = |id: Id| world.note(id).title.clone();
-        let mut bar = div().flex().flex_none().w_full().max_w(px(960.)).items_center().gap_2().h(px(28.)).text_xs();
+        let mut bar = div().flex().flex_none().w_full().items_center().gap_2().h(px(28.)).px_3().text_xs();
         bar = match (from, target) {
             (Some(from), Some(to)) => {
                 let summary = trip.as_ref().map_or("no route".to_string(), |t| format!("{}, {} day(s)", hours(t.hours), t.days));
@@ -110,12 +199,84 @@ impl Ned {
                         this.travel_to = None;
                         cx.notify();
                     })))
-                    .child(chip(("open-pin", pane), false, p).child("Open").on_click(cx.listener(move |this, _, _, cx| this.open(to, cx))))
+                    .child(chip(("open-pin", pane), false, p).child("Open").on_click(cx.listener(move |this, _, _, cx| this.open_popup(to, cx))))
             }
-            (Some(from), None) => bar.text_color(p.muted).child(format!("Times from {}. Click a place to see the way. ⌘ click opens it.", name(from))),
-            _ => bar.text_color(p.muted).child("⌘ click a place to open it."),
+            (Some(from), None) => bar.text_color(p.muted).child(format!("Times from {}. Click a place to see the way.", name(from))).child(div().flex_1()),
+            _ => bar.text_color(p.muted).child("⌘ click a place to open it.").child(div().flex_1()),
         };
+        for (label, factor) in [("−", 1. / 1.4), ("+", 1.4), ("Fit", 0.)] {
+            let key = key.clone();
+            bar = bar.child(chip((label, pane), false, p).child(label).on_click(cx.listener(move |this, _, _, cx| {
+                if factor == 0. {
+                    this.maps.remove(&key);
+                    cx.notify();
+                } else {
+                    this.zoom_map(&key, pane, ratio, factor, None, cx);
+                }
+            })));
+        }
 
-        div().id(("map", pane)).size_full().overflow_y_scroll().flex().flex_col().items_center().gap_1().px_6().py_3().child(bar).child(picture)
+        let store = self.map_bounds.clone();
+        let entity = cx.entity_id();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                // Draw once more when the box is first known or has changed.
+                if store.borrow_mut().insert(pane, bounds) != Some(bounds) {
+                    cx.notify(entity);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .size_full();
+        let (pinch_key, wheel_key, move_key) = (key.clone(), key.clone(), key.clone());
+        let area = div()
+            .id(("map-box", pane))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .on_pinch(cx.listener(move |this, event: &PinchEvent, _, cx| {
+                this.zoom_map(&pinch_key, pane, ratio, 1. + event.delta, Some(event.position), cx);
+                cx.stop_propagation();
+            }))
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(20.));
+                if event.modifiers.platform {
+                    this.zoom_map(&wheel_key, pane, ratio, (f32::from(delta.y) / 200.).exp(), Some(event.position), cx);
+                } else {
+                    let view = this.maps.entry(wheel_key.clone()).or_default();
+                    view.pan = (view.pan.0 + f32::from(delta.x), view.pan.1 + f32::from(delta.y));
+                    cx.notify();
+                }
+                // The map takes the scroll, so nothing behind it moves.
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                this.map_drag = Some(event.position);
+                this.map_moved = false;
+            }))
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                let Some(last) = this.map_drag else { return };
+                if event.pressed_button != Some(MouseButton::Left) {
+                    this.map_drag = None;
+                    return;
+                }
+                let step = event.position - last;
+                if !this.map_moved && f32::from(step.x).abs() + f32::from(step.y).abs() < 4. {
+                    return;
+                }
+                this.map_moved = true;
+                this.map_drag = Some(event.position);
+                let view = this.maps.entry(move_key.clone()).or_default();
+                view.pan = (view.pan.0 + f32::from(step.x), view.pan.1 + f32::from(step.y));
+                cx.notify();
+            }))
+            .child(measure)
+            .child(picture);
+
+        div().id(("map", pane)).size_full().flex().flex_col().child(bar).child(area)
     }
 }

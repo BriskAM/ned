@@ -248,3 +248,52 @@ fn presence_plots_and_changes() {
     assert_eq!(home(&one), "Stonecap Mill");
     assert_eq!(home(&view(None, Some("02"))), "The Tin Goose");
 }
+
+fn write(root: &std::path::Path, file: &str, text: &str) {
+    let path = root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn side_notes_a_time_grid_history_and_labelled_maps() {
+    let root = std::env::temp_dir().join(format!("ned-grid-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    write(&root, "codex/reference/Calendar.md", "# Calendar\n\n| Month | Everyday name | Season |\n|---|---|---|\n| First | Thaw | Spring |\n| Second | Reap | Autumn |\n");
+    write(&root, "codex/characters/Ada.md", "# Ada\n\n| | |\n|---|---|\n| **Age** | 30; born Second Month 100 AS |\n\n| When | What happened |\n|---|---|\n| **Age 14** | Left home. |\n| **Childhood** | Undated. |\n| Reap 3 114 AS | Came to [[Pell]]. |\n");
+    write(&root, "codex/places/Pell.md", "# Pell\n\n![map](map.svg)\n");
+    write(&root, "codex/places/map.svg", "<svg width=\"100\" height=\"100\"><text x=\"50\" y=\"20\">Pell</text></svg>");
+    write(&root, "codex/places/Times.md", "# Times\n\n| From \\ To | Pell | Upper Yard | Ford |\n|---|---|---|---|\n| **Pell** | — | 30 | 90 |\n| **Upper Yard** | 30 | — | 20 |\n| **Ford** | 90 | 20 | — |\n");
+    write(&root, "non-canon/Ada — Non-Canon.md", "# Ada\n\nMay marry. See [[Pell]].\n");
+    write(&root, "codex/Links.md", "[[Ada — Non-Canon]] [[Upper Yard]]\n");
+    write(&root, "alts/stories/A story.md", "# A story\n");
+
+    let world = ned_core::World::open(&root).unwrap();
+    assert!(world.alternates.is_empty(), "a folder with no override is not an alternate");
+    let ada = world.find("Ada").unwrap();
+    assert_eq!(world.note(ada).companions.len(), 1);
+    assert_eq!(world.find("Ada — Non-Canon"), Some(ada));
+    assert!(!world.links_from(ada).iter().any(|e| world.note(e.to).title == "Pell" && world.note(ada).text.contains("May marry")));
+
+    let (pell, ford, yard) = (world.find("Pell").unwrap(), world.find("Ford").unwrap(), world.find("Upper Yard").unwrap());
+    assert!(world.note(yard).generated);
+    // The time from the grid wins over a shorter chain through another place.
+    let trip = ned_core::travel::fastest(&world, pell, ford, &[], None).unwrap();
+    assert!((trip.hours - 1.5).abs() < 1e-9, "{}", trip.hours);
+
+    let dates: Vec<&str> = world.events.iter().map(|e| e.date.as_str()).collect();
+    assert_eq!(dates, ["114", "Reap 3 114 AS"]);
+    let cal = ned_core::time::Calendar::of(&world);
+    assert_eq!(cal.parse("Second Month 114 AS").unwrap().month, Some(1));
+    assert_eq!(cal.parse("Thaw 1–3").unwrap().day, Some(1));
+    assert!(cal.parse("Second year").is_none());
+    assert_eq!(world.map(pell).unwrap().pins, vec![(pell, 0.5, 0.2)]);
+
+    world.add_note(ada, "Check the date.").unwrap();
+    let again = ned_core::World::open(&root).unwrap();
+    assert_eq!(again.note(again.find("Ada").unwrap()).companions.len(), 2);
+    again.plan_rename(again.find("Ada").unwrap(), "Ade").unwrap().apply().unwrap();
+    let renamed = ned_core::World::open(&root).unwrap();
+    assert_eq!(renamed.note(renamed.find("Ade").unwrap()).companions.len(), 2);
+    let _ = std::fs::remove_dir_all(&root);
+}

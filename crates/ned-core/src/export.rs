@@ -16,7 +16,14 @@ impl World {
             bail!("write the view outside the world folder");
         }
         let alternates = self.root.join(&self.rules.alternates);
-        for note in &self.notes {
+        for note in self.notes.iter().filter(|n| !n.generated) {
+            for side in &note.companions {
+                let path = folder.join(side.path.strip_prefix(&self.root).unwrap_or(&side.path));
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, &side.text).with_context(|| path.display().to_string())?;
+            }
             // A note that only an alternate has goes beside the others.
             let relative = note.path.strip_prefix(&alternates).ok().map(|p| p.components().skip(1).collect()).unwrap_or_else(|| note.path.strip_prefix(&self.root).unwrap_or(&note.path).to_path_buf());
             let path = folder.join(&relative);
@@ -26,6 +33,6 @@ impl World {
             }
             std::fs::write(&path, &note.text).with_context(|| path.display().to_string())?;
         }
-        Ok(self.notes.len())
+        Ok(self.notes.iter().filter(|n| !n.generated).count())
     }
 }

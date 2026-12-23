@@ -1,7 +1,9 @@
 //! The window state and what changes it. Drawing is in `ui`.
 
 use crate::theme::Palette;
-use crate::{Back, CloseTab, Dismiss, Forward, OpenFolder, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
+use crate::ui::map::MapView;
+use crate::ui::popup::Popup;
+use crate::{Back, CloseTab, Dismiss, Forward, NextTab, OpenFolder, PopupToTab, PrevTab, ZoomIn, ZoomOut, ZoomReset, Search, SplitDown, SplitRight, Terminal, ToggleBottom, ToggleLeft, ToggleRight};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, ThemeMode};
 use gpui_kit::*;
@@ -123,6 +125,23 @@ pub struct Ned {
     pub terminal: Option<Entity<Terminal>>,
     pub terminal_error: Option<String>,
     pub focus: FocusHandle,
+    pub popups: Vec<Popup>,
+    /// Where the dragged popup is held.
+    pub popup_drag: Option<Point<Pixels>>,
+    pub maps: std::collections::HashMap<PathBuf, MapView>,
+    pub map_bounds: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
+    pub map_images: std::cell::RefCell<std::collections::HashMap<PathBuf, std::sync::Arc<Image>>>,
+    pub map_drag: Option<Point<Pixels>>,
+    pub map_moved: bool,
+    /// Notes whose map is switched from its usual side: text or picture.
+    pub map_flipped: HashSet<PathBuf>,
+    pub text_size: f32,
+    pub viewport: Size<Pixels>,
+    pub note_input: Entity<InputState>,
+    /// The note that a side note is being typed for.
+    pub noting: Option<PathBuf>,
+    /// The timeline shows only the open note.
+    pub timeline_here: bool,
     _watcher: Option<notify::RecommendedWatcher>,
     _reload: Task<()>,
     git_task: Option<Task<()>>,
@@ -141,7 +160,13 @@ impl Ned {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search. c character, l location, e event, o object, #tag"));
         let commit_message = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
+        let note_input = cx.new(|cx| InputState::new(window, cx).placeholder("A note for this file. It is not canon. Enter saves."));
         let subscriptions = vec![
+            cx.subscribe_in(&note_input, window, |this, _, event, window, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.save_note(window, cx);
+                }
+            }),
             cx.subscribe_in(&search, window, |this, _, event, window, cx| match event {
                 InputEvent::Change => {
                     this.selected = 0;
@@ -199,6 +224,19 @@ impl Ned {
             _reload: Task::ready(()),
             git_task: None,
             _subscriptions: subscriptions,
+            popups: Vec::new(),
+            popup_drag: None,
+            maps: Default::default(),
+            map_bounds: Default::default(),
+            map_images: Default::default(),
+            map_drag: None,
+            map_moved: false,
+            map_flipped: HashSet::new(),
+            text_size: 15.,
+            viewport: window.viewport_size(),
+            note_input,
+            noting: None,
+            timeline_here: false,
         };
         this.watch(cx);
         let first = this
@@ -251,7 +289,9 @@ impl Ned {
                 self.layout = crate::ui::graph::layout(&world);
                 self.world = world;
                 self.pages.borrow_mut().clear();
+                self.map_images.borrow_mut().clear();
                 self.tag_menu = None;
+                self.popups.clear();
                 // Tabs for notes that this view does not have are closed.
                 let world = &self.world;
                 for pane in &mut self.panes {
@@ -423,9 +463,10 @@ impl Ned {
         if let Some(&id) = results.get(self.selected) {
             self.close_search(window, cx);
             if split {
-                self.split(false, cx);
+                self.open_popup(id, cx);
+            } else {
+                self.open(id, cx);
             }
-            self.open(id, cx);
         }
     }
 
@@ -463,6 +504,7 @@ impl Ned {
                             this.world = world;
                             this.layout = layout;
                             this.pages.borrow_mut().clear();
+                            this.map_images.borrow_mut().clear();
                             this.refresh_git(cx);
                             cx.notify();
                         })
@@ -562,7 +604,7 @@ impl Ned {
 
     /// The terminal is a native layer, so it hides when something covers it.
     pub fn sync_terminal(&mut self, cx: &mut Context<Self>) {
-        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open;
+        let visible = self.show_bottom && self.bottom == BottomTab::Terminal && !self.search_open && !self.popup_over_terminal();
         if let Some(terminal) = &self.terminal {
             terminal.update(cx, |terminal, _| terminal.set_visible(visible));
         }
@@ -582,6 +624,55 @@ impl Ned {
         cx.notify();
     }
 
+    pub fn save_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let line = self.note_input.read(cx).value().trim().to_string();
+        let Some(id) = self.noting.as_ref().and_then(|p| self.world.find_path(p)) else { return };
+        if !line.is_empty() {
+            if let Err(error) = self.world.add_note(id, &line) {
+                self.git.error = Some(format!("Cannot save the note: {error}"));
+            }
+        }
+        self.note_input.update(cx, |input, cx| input.set_value("", window, cx));
+        self.noting = None;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn cycle_tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let pane = &mut self.panes[self.focused];
+        let n = pane.tabs.len();
+        if n > 1 {
+            pane.active = (pane.active + if forward { 1 } else { n - 1 }) % n;
+            self.refresh_git(cx);
+            cx.notify();
+        }
+    }
+
+    /// Zooms the map in front, or else the text.
+    fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let front = self.popups.last().map(|p| (100 + self.popups.len() - 1, p.tab.clone())).or_else(|| self.pane().tab().map(|t| (self.focused, t.clone())));
+        if let Some((slot, Tab::Note(path))) = front {
+            if let Some(map) = self.world.find_path(&path).filter(|&id| self.shows_map(id)).and_then(|id| self.world.map(id)) {
+                if factor == 0. {
+                    self.maps.remove(&path);
+                    cx.notify();
+                } else {
+                    self.zoom_map(&path, slot, map.ratio, factor, None, cx);
+                }
+                return;
+            }
+        }
+        self.text_size = if factor == 0. { 15. } else if factor > 1. { (self.text_size + 1.).min(26.) } else { (self.text_size - 1.).max(11.) };
+        cx.notify();
+    }
+
+    /// A map note opens as its picture, and another note with a map as text.
+    pub fn shows_map(&self, id: Id) -> bool {
+        let note = self.world.note(id);
+        let picture = note.kind == Kind::Map || note.title.starts_with("Map") || note.text.len() < 600;
+        picture != self.map_flipped.contains(&note.path)
+    }
+
     fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None });
         cx.spawn_in(window, async move |this, cx| {
@@ -593,6 +684,8 @@ impl Ned {
                     this.chapter_titles = titles(&world);
                     this.world = world;
                     this.pages.borrow_mut().clear();
+                    this.map_images.borrow_mut().clear();
+                    this.popups.clear();
                     this.panes = vec![Pane::default()];
                     this.focused = 0;
                     this.watch(cx);
@@ -611,7 +704,33 @@ impl Ned {
         root.on_action(cx.listener(|this, _: &Search, window, cx| {
             if this.search_open { this.close_search(window, cx) } else { this.open_search("", window, cx) }
         }))
-        .on_action(cx.listener(|this, _: &Dismiss, window, cx| this.close_search(window, cx)))
+        .on_action(cx.listener(|this, _: &Dismiss, window, cx| {
+            if this.search_open {
+                this.close_search(window, cx)
+            } else if this.noting.is_some() || this.view_menu.is_some() || this.tag_menu.is_some() || this.filter_menu {
+                this.noting = None;
+                this.view_menu = None;
+                this.tag_menu = None;
+                this.filter_menu = false;
+                this.focus.focus(window, cx);
+                cx.notify();
+            } else if !this.popups.is_empty() {
+                this.close_popup(this.popups.len() - 1, cx)
+            } else {
+                // The terminal and other views use the key.
+                cx.propagate()
+            }
+        }))
+        .on_action(cx.listener(|this, _: &PopupToTab, _, cx| {
+            if !this.popups.is_empty() {
+                this.popup_to_tab(this.popups.len() - 1, cx)
+            }
+        }))
+        .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(1.3, cx)))
+        .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(1. / 1.3, cx)))
+        .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(0., cx)))
+        .on_action(cx.listener(|this, _: &NextTab, _, cx| this.cycle_tab(true, cx)))
+        .on_action(cx.listener(|this, _: &PrevTab, _, cx| this.cycle_tab(false, cx)))
         .on_action(cx.listener(|this, _: &ToggleBottom, window, cx| {
             if this.show_bottom {
                 this.show_bottom = false;
@@ -634,7 +753,14 @@ impl Ned {
         .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split(true, cx)))
         .on_action(cx.listener(|this, _: &Back, _, cx| this.step(true, cx)))
         .on_action(cx.listener(|this, _: &Forward, _, cx| this.step(false, cx)))
-        .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(this.focused, this.pane().active, cx)))
+        .on_action(cx.listener(|this, _: &CloseTab, _, cx| {
+            // A popup is in front, so it closes first.
+            if this.popups.is_empty() {
+                this.close_tab(this.focused, this.pane().active, cx)
+            } else {
+                this.close_popup(this.popups.len() - 1, cx)
+            }
+        }))
         .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.open_folder(window, cx)))
     }
 }

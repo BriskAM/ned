@@ -4,7 +4,8 @@ mod bottom;
 pub mod center;
 pub mod graph;
 mod left;
-mod map;
+pub mod map;
+pub mod popup;
 mod scenes;
 mod right;
 
@@ -314,6 +315,7 @@ impl Render for Ned {
             self.focus.focus(window, cx);
         }
         let p = self.palette(cx);
+        self.viewport = window.viewport_size();
 
         let mut columns = h_resizable("columns");
         columns = columns.child(resizable_panel().size(px(250.)).size_range(px(180.)..px(440.)).visible(self.show_left).child(self.left(p, cx)));
@@ -340,16 +342,17 @@ impl Render for Ned {
                 if action.id >= this.world.notes.len() {
                     return;
                 }
-                if action.split {
-                    this.split(false, cx);
-                    this.focused = 1;
+                if action.tab {
+                    this.open(action.id, cx);
+                } else {
+                    this.open_popup(action.id, cx);
                 }
-                this.open(action.id, cx);
             }))
             .child(self.title_bar(p, cx))
             .child(div().flex_1().min_h_0().child(columns))
             .child(self.status_bar(p, cx))
             .when_some(self.view_menu, |d, which| d.child(self.view_choices(which, p, cx)))
+            .children(self.popup_views(p, cx))
             .when(self.search_open, |d| d.child(self.search_overlay(p, cx)));
         self.actions(root, cx)
     }

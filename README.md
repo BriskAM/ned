@@ -9,7 +9,9 @@ This is an early prototype.
 - Names in your prose become links. Hover to see a card. Click to open.
 - Tabs, splits, back and forward.
 - ⌘K search: `c ` characters, `l ` places, `e ` events, `o ` objects, `p ` plans, `#tag`.
-- A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins.
+- Links open in popups that stack. Keep one as a tab with ⌘O.
+- Side notes on any file, kept apart from canon.
+- A link graph, git changes and history, a terminal, a timeline, travel times and maps with pins and zoom.
 - Checks for broken links, one-way relations, date conflicts and impossible journeys.
 - A structure page for agents, and a few scripts for the jobs that must be computed.
 
@@ -34,8 +36,14 @@ The scripts in a world use these commands: `ned help` lists them.
 | ⌘B, ⌘R, ⌘J | Left, right and bottom panel |
 | ⌘\\, ⇧⌘\\ | Split right, split down |
 | ⌘[, ⌘] | Back, forward |
-| ⌘W | Close tab |
-| ⌘O | Open a folder |
+| ⌘W | Close the front popup, or the tab |
+| Click a link, ⌘ click | Popup, tab |
+| ⌘O | Move the front popup to a tab |
+| Esc | Close the front popup |
+| ⌃Tab, ⇧⌘] | Next tab |
+| Pinch, ⌘ scroll | Zoom a map |
+| ⌘=, ⌘-, ⌘0 | Zoom the map or the text |
+| ⇧⌘O | Open a folder |
 
 ## Layout
 

@@ -132,6 +132,9 @@ impl World {
 
     /// Writes the tags of a note to its file. Open the world again to see them.
     pub fn set_tags(&self, id: Id, tags: &[String]) -> std::io::Result<()> {
+        if self.note(id).generated {
+            return Err(std::io::Error::other("this place has no file"));
+        }
         if !self.view.is_full_canon() {
             return Err(std::io::Error::other("Switch to full canon to change a note."));
         }

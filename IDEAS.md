@@ -36,6 +36,12 @@ Ideas for ned, in the order they came. Mark each one: open, building, done, drop
 | Someone can be in a scene without being named, or without the reader knowing | done: `People` and `Unseen` |
 | A pipeline for chapters, scene by scene | done as stages; moving a stage in the app is open |
 | A git tag for each chapter, to see the codex as it was then | open |
+| Popups for links; a popup can open a popup; ⌘O makes it a tab | done |
+| Zoom and move maps with pinch and scroll | done |
+| Side notes on every file; non-canon files are notes of their subject | done |
+| Travel grid of minutes, history tables, month names | done |
+| Arc-like popups and swipes | dropped: keep it like Zed |
+| Station tables as routes between stops | open |
 
 ## Taken from Lorewright as ideas (MIT, no code copied yet)
 

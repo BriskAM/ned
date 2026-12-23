@@ -13,6 +13,7 @@ Plain Markdown files. Read and search them with your own tools. After a change, 
 | `rules` | How to write: voice, naming, style. Read before you draft |
 | `continuity` or `world/reference` | What the reader has learned |
 | `alts/<name>` | An alternate: only what differs from canon |
+| `notes`, `non-canon` | Side notes. `Name — Notes.md` or `Name — Non-Canon.md` belong to `Name` and are **not canon** |
 | `scripts` | Jobs that must be computed. See `scripts/README.md` |
 
 Do not add indexes or copies of facts. One fact has one home; link to it.
@@ -34,12 +35,15 @@ Do not add indexes or copies of facts. One fact has one home; link to it.
 | From, To, Distance, Way, Closed | Routes, in kilometres |
 | Mode, Speed (km/h), Hours per day, Ways | Travel modes |
 | Month, Days | The calendar |
+| Month, Everyday name, Season | A calendar with months of 30 days |
 | Date, Event, Who, Where | History |
+| When, What happened | History of one note. `Age 14` counts from the birth year |
+| From \ To, then place names | Travel times in minutes |
 | Scene, Chapter, Date, Time, Place, People, then optional Unseen, Plots, Stage | The scene plan |
 | Chapter, Note, Section, What the reader learns | Reveals. Add rows after each chapter |
 | Chapter, Note, Fact, Now | A fact that changes in the story. The note keeps the first value |
 | Tag, Colour | Tag colours |
-| Place, X %, Y % | Map pins |
+| Place, X %, Y % | Map pins. A text label on the SVG with a place name is a pin too |
 
 Dates are day, month, year: `14 Shear 212`.
 

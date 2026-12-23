@@ -87,7 +87,9 @@ impl Ned {
             .child(note.title.clone())
             .child(div().flex_1())
             .child(div().text_xs().text_color(p.muted).child(detail))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(id, cx)))
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.modifiers().platform { this.open_popup(id, cx) } else { this.open(id, cx) }
+            }))
     }
 
     fn check_rows(&self, body: Stateful<Div>, checks: Vec<Check>, p: Palette, cx: &mut Context<Self>) -> Stateful<Div> {

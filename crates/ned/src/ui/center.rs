@@ -3,6 +3,7 @@
 use super::{chip, icon, icon_button, kind_icon, menu, menu_row};
 use crate::OpenNote;
 use crate::app::{Ned, Tab};
+use gpui_kit::component::input::Input;
 use crate::theme::Palette;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
@@ -136,6 +137,9 @@ impl Ned {
             let (Tab::Note(path) | Tab::Diff { path, .. }) = tab;
             let relative: PathBuf = path.strip_prefix(&self.world.root).unwrap_or(path).into();
             let mut text = relative.iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join("  ›  ");
+            if self.world.find_path(path).is_some_and(|id| self.world.note(id).generated) {
+                text = "From a travel table".into();
+            }
             if let Tab::Diff { rev, .. } = tab {
                 text.push_str(&format!("  ·  changes since {rev}"));
             }
@@ -153,10 +157,7 @@ impl Ned {
                 .child(super::right::diff_text(text, p))
                 .into_any_element(),
             Some(Tab::Note(path)) => match self.world.find_path(path) {
-                Some(id) => match self.world.map(id) {
-                    Some(map) => self.map_view(index, map, p, cx).into_any_element(),
-                    None => self.reading_view(index, id, p, cx).into_any_element(),
-                },
+                Some(id) => self.note_body(index, id, p, cx),
                 None => div().p_8().text_color(p.muted).child("Not in this view.").into_any_element(),
             },
         };
@@ -189,7 +190,18 @@ impl Ned {
                     .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(c))
                     .children(tags)
             }))
+            .children((focused && self.noting.is_some() && pane.tab().is_some_and(|t| matches!(t, Tab::Note(path) if Some(path) == self.noting.as_ref()))).then(|| {
+                div().flex_none().px_3().py_1().border_b_1().border_color(p.border).child(Input::new(&self.note_input).appearance(false))
+            }))
             .child(div().flex_1().min_h_0().child(body))
+    }
+
+    /// A note as its map or as its text.
+    pub(super) fn note_body(&self, slot: usize, id: Id, p: Palette, cx: &mut Context<Self>) -> AnyElement {
+        match self.world.map(id).filter(|_| self.shows_map(id)) {
+            Some(map) => self.map_view(slot, id, map, p, cx).into_any_element(),
+            None => self.reading_view(slot, id, p, cx).into_any_element(),
+        }
     }
 
     /// The linked text and hover cards of a note, built once for each load.
@@ -217,7 +229,22 @@ impl Ned {
             }
             cards.insert(url, card);
         }
-        let page = Page { text: self.world.linked_markdown(id).into(), cards: Arc::new(cards), dark: p.dark };
+        let mut text = self.world.linked_markdown(id);
+        if !note.companions.is_empty() {
+            text.push_str("\n\n---\n\n## Notes\n");
+        }
+        for side in &note.companions {
+            text.push_str(&format!("\n*Not canon. From the {} file.*\n\n", side.label));
+            // The title of the file repeats the name, and its headings sit lower.
+            let body: String = side.text.lines().filter(|l| !l.starts_with("# ")).map(|l| if l.starts_with('#') { format!("#{l}\n") } else { format!("{l}\n") }).collect();
+            text.push_str(&self.world.linked_text(&body));
+            for link in ned_core::md::parse(&body).links {
+                if let Some(to) = self.world.find(&link.target) {
+                    cards.entry(format!("ned:{to}")).or_insert_with(|| peek(&self.world, to, None, p));
+                }
+            }
+        }
+        let page = Page { text: text.into(), cards: Arc::new(cards), dark: p.dark };
         self.pages.borrow_mut().insert(id, page.clone());
         page
     }
@@ -237,6 +264,16 @@ impl Ned {
                     .on_click(cx.listener(move |this, _, _, cx| this.filter_tag(&tag, cx))),
             );
         }
+        if self.world.map(id).is_some() {
+            let shown = self.shows_map(id);
+            let path = note.path.clone();
+            bar = bar.child(icon_button(("show-map", pane), IconName::Map, shown, p).on_click(cx.listener(move |this, _, _, cx| {
+                if !this.map_flipped.remove(&path) {
+                    this.map_flipped.insert(path.clone());
+                }
+                cx.notify();
+            })));
+        }
         // Other views are read only.
         if !self.world.view.is_full_canon() {
             if let (Some(name), Some(_)) = (&self.world.view.alternate, &note.from_alternate) {
@@ -244,6 +281,18 @@ impl Ned {
             }
             return bar;
         }
+        if note.generated {
+            return bar;
+        }
+        let path = note.path.clone();
+        let noting = self.noting.as_ref() == Some(&path);
+        bar = bar.child(icon_button(("add-note", pane), IconName::NotebookPen, noting, p).on_click(cx.listener(move |this, _, window, cx| {
+            this.noting = (this.noting.as_ref() != Some(&path)).then(|| path.clone());
+            if this.noting.is_some() {
+                this.note_input.update(cx, |input, cx| input.focus(window, cx));
+            }
+            cx.notify();
+        })));
         let open = self.tag_menu == Some(id) && self.focused == pane;
         bar = bar.child(icon_button(("add-tag", pane), IconName::Tag, open, p).on_click(cx.listener(move |this, _, _, cx| {
             this.tag_menu = if this.tag_menu == Some(id) { None } else { Some(id) };
@@ -291,7 +340,9 @@ impl Ned {
                     .text_color(p.accent)
                     .hover(|s| s.underline())
                     .child(self.world.note(person).title.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(person, cx))),
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.modifiers().platform { this.open(person, cx) } else { this.open_popup(person, cx) }
+                    })),
             );
         }
         Some(line)
@@ -335,7 +386,7 @@ impl Ned {
             .on_link_click(|url, event, window, cx| match url.strip_prefix("ned:") {
                 Some(id) => {
                     if let Ok(id) = id.parse() {
-                        window.dispatch_action(Box::new(OpenNote { id, split: event.modifiers().platform }), cx);
+                        window.dispatch_action(Box::new(OpenNote { id, tab: event.modifiers().platform }), cx);
                     }
                 }
                 None => cx.open_url(url),
@@ -358,7 +409,7 @@ impl Ned {
             .flex_col()
             .children(self.people_line(pane, id, p, cx))
             .children(self.change_line(id, p))
-            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(15.)).line_height(relative(1.7)).child(view));
+            .child(div().flex_1().min_h_0().px_8().py_3().text_size(px(self.text_size)).line_height(relative(1.7)).child(view));
         div().size_full().flex().justify_center().child(column)
     }
 }

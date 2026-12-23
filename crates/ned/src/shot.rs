@@ -28,7 +28,10 @@ async fn check_input(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path
             let note = ned.current().map_or("nothing".into(), |id| ned.world.note(id).title.clone());
             format!("{note}{}", if ned.search_open { format!(" (search {:?})", ned.search.read(cx).value()) } else { String::new() })
         });
-        eprintln!("shot input: {what} -> {title}");
+        let tabs = ned.read_with(cx, |ned, _| {
+            ned.panes.iter().map(|p| format!("{}/{}", p.active + 1, p.tabs.len())).collect::<Vec<_>>().join(" ")
+        });
+        eprintln!("shot input: {what} -> {title} [{tabs}]");
     };
     // The first name in the first chapter.
     let at = point(px(360.), px(157.));
@@ -68,6 +71,32 @@ async fn check_input(window: AnyWindowHandle, ned: &Entity<Ned>, out: &std::path
         wait(cx).await;
         report(label, cx);
     }
+    // Two more tabs, then the keys for popups.
+    let _ = window.update(cx, |_, _, cx| {
+        ned.update(cx, |ned, cx| {
+            open(ned, "Ilsabet Dray", cx);
+            open(ned, "Pell", cx);
+        })
+    });
+    wait(cx).await;
+    report("two more tabs", cx);
+    let _ = window.update(cx, |_, _, cx| {
+        ned.update(cx, |ned, cx| {
+            if let Some(id) = ned.world.find("Tarn Abbey") {
+                ned.open_popup(id, cx);
+            }
+        })
+    });
+    wait(cx).await;
+    for key in ["cmd-o", "escape"] {
+        let _ = window.update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_keystroke(Keystroke::parse(key).expect("a known key"), cx);
+        });
+        wait(cx).await;
+        report(key, cx);
+    }
+    eprintln!("shot popups left: {}", ned.read_with(cx, |ned, _| ned.popups.len()));
 }
 
 fn open(ned: &mut Ned, name: &str, cx: &mut Context<Ned>) {
@@ -145,6 +174,25 @@ const STEPS: &[(&str, Step)] = &[
         ned.group_by = ned_core::GroupBy::Kind;
         ned.set_view(ned_core::View { alternate: Some("Quiet Bell".into()), as_of: None }, cx);
         open(ned, "Maud Quillon", cx);
+    }),
+    ("15-popups", |ned, window, cx| {
+        ned.set_view(ned_core::View::default(), cx);
+        ned.view_menu = None;
+        open(ned, "01 The Empty Loft", cx);
+        ned.set_bottom(BottomTab::Timeline, window, cx);
+        for name in ["Ilsabet Dray", "Stonecap Mill"] {
+            if let Some(id) = ned.world.find(name) {
+                ned.open_popup(id, cx);
+            }
+        }
+    }),
+    ("16-map-zoom", |ned, _, cx| {
+        ned.popups.clear();
+        open(ned, "Map of the Quern Hills", cx);
+        if let Some(id) = ned.current() {
+            let path = ned.world.note(id).path.clone();
+            ned.maps.insert(path, crate::ui::map::MapView { zoom: 2.6, pan: (80., 0.) });
+        }
     }),
     ("12-as-of", |ned, _, cx| {
         ned.set_view(ned_core::View { alternate: None, as_of: Some("01 The Empty Loft".into()) }, cx);

@@ -30,13 +30,15 @@ pub struct Rules {
     pub never_open: Vec<String>,
     pub alternates: String,
     pub checks_off: Vec<String>,
+    /// `Name — <suffix>.md` holds side notes of `Name`.
+    pub note_suffixes: Vec<String>,
     /// A note enters the reader view only when a scene has it, not on a name.
     pub needs_scene: bool,
 }
 
 impl Default for Rules {
     fn default() -> Rules {
-        Rules { never_open: vec!["archive".into()], alternates: "alts".into(), checks_off: Vec::new(), needs_scene: false }
+        Rules { never_open: vec!["archive".into(), "tools".into()], alternates: "alts".into(), checks_off: Vec::new(), note_suffixes: vec!["Non-Canon".into(), "Notes".into()], needs_scene: false }
     }
 }
 
@@ -54,6 +56,7 @@ impl Rules {
                     "never open" => rules.never_open.extend(list(value)),
                     "alternates folder" => rules.alternates = list(value).into_iter().next().unwrap_or(rules.alternates),
                     "checks off" => rules.checks_off = list(value),
+                    "note suffixes" => rules.note_suffixes = list(value),
                     "a note enters the reader view when" => rules.needs_scene = value.to_lowercase().contains("scene"),
                     _ => {}
                 }
@@ -133,10 +136,17 @@ pub fn alternates(root: &Path, rules: &Rules) -> Vec<String> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| !n.starts_with('.'))
+        .filter(|n| !n.starts_with('.') && has_override(&root.join(&rules.alternates).join(n), &format!(" — {n}.md")))
         .collect();
     out.sort();
     out
+}
+
+fn has_override(dir: &Path, ending: &str) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+        let path = e.path();
+        if path.is_dir() { has_override(&path, ending) } else { e.file_name().to_string_lossy().ends_with(ending) }
+    })
 }
 
 /// The canon files, with the overrides of an alternate laid over them.

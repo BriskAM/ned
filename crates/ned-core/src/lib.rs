@@ -84,6 +84,9 @@ pub struct Note {
     pub tags: Vec<String>,
     /// The override file, when an alternate changes this note.
     pub from_alternate: Option<PathBuf>,
+    pub companions: Vec<Companion>,
+    /// A place that only a travel table names. It has no file.
+    pub generated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +94,16 @@ pub struct Edge {
     pub to: Id,
     /// Why the two notes are joined, such as `Home` or `link`.
     pub label: String,
+}
+
+/// A file of side notes, such as `Name — Non-Canon.md`. It is shown with its
+/// note and is never part of canon.
+#[derive(Debug, Clone)]
+pub struct Companion {
+    pub path: PathBuf,
+    /// The word after the dash, such as `Non-Canon`.
+    pub label: String,
+    pub text: String,
 }
 
 pub struct World {
@@ -141,6 +154,11 @@ impl World {
     }
 
     fn build(root: PathBuf, rules: view::Rules, view: View, sources: Vec<view::Source>) -> World {
+        // Side notes join their note. One with no note stays on its own.
+        let titles: std::collections::HashSet<String> = sources.iter().map(|s| s.title.to_lowercase()).collect();
+        let (side, sources): (Vec<_>, Vec<_>) = sources.into_iter().partition(|s| {
+            companion_of(&rules, &s.title).is_some_and(|(base, _)| titles.contains(&base.to_lowercase()))
+        });
         let mut notes = Vec::new();
         for view::Source { path, title, kind, text, from_alternate } in sources {
             let parsed = md::parse(&text);
@@ -153,10 +171,27 @@ impl World {
                 .filter(|a| !a.is_empty())
                 .collect();
             let tags = parsed.fields.iter().filter(|f| f.key.eq_ignore_ascii_case("Tags")).flat_map(|f| group::tags_in(&f.value)).collect();
-            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases, tags, from_alternate });
+            notes.push(Note { id: notes.len(), path, title, kind, text, parsed, aliases, tags, from_alternate, companions: Vec::new(), generated: false });
+        }
+        for name in travel::grid_places(&notes) {
+            let from = &name.1;
+            let text = format!("# {}\n\nA place in the travel table of [[{from}]].\n", name.0);
+            let parsed = md::parse(&text);
+            let path = root.join(".ned-places").join(format!("{}.md", name.0));
+            notes.push(Note { id: notes.len(), path, title: name.0, kind: Kind::Place, text, parsed, aliases: Vec::new(), tags: Vec::new(), from_alternate: None, companions: Vec::new(), generated: true });
         }
 
-        let by_name = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
+        let mut by_name: HashMap<String, Id> = notes.iter().map(|n| (n.title.to_lowercase(), n.id)).collect();
+        // The reader view has no side notes, because they are not in the story.
+        if view.as_of.is_none() {
+            for source in side {
+                let Some((base, label)) = companion_of(&rules, &source.title) else { continue };
+                let Some(&id) = by_name.get(&base.to_lowercase()) else { continue };
+                notes[id].companions.push(Companion { path: source.path, label, text: source.text });
+                // A link to the file of side notes goes to the note.
+                by_name.insert(source.title.to_lowercase(), id);
+            }
+        }
         let mut world = World {
             root,
             notes,
@@ -178,7 +213,7 @@ impl World {
             view,
         };
         world.alternates = view::alternates(&world.root, &world.rules);
-        world.lower = world.notes.iter().map(|n| n.text.to_lowercase()).collect();
+        world.lower = world.notes.iter().map(|n| n.companions.iter().fold(n.text.to_lowercase(), |all, c| all + &c.text.to_lowercase())).collect();
         world.link();
         world.routes = travel::routes(&world);
         world.modes = travel::modes(&world);
@@ -292,6 +327,23 @@ impl World {
     }
 
     /// The note text with wiki links and name mentions turned into `ned:` links.
+    /// Any text with its wiki links as `ned:` links, or plain where no note has
+    /// the name.
+    pub fn linked_text(&self, text: &str) -> String {
+        let mut out = String::new();
+        let mut at = 0;
+        for link in md::parse(text).links {
+            out.push_str(&text[at..link.range.start]);
+            match self.find(&link.target) {
+                Some(to) => out.push_str(&format!("[{}](ned:{to})", link.label)),
+                None => out.push_str(&link.label),
+            }
+            at = link.range.end;
+        }
+        out.push_str(&text[at..]);
+        out
+    }
+
     pub fn linked_markdown(&self, id: Id) -> String {
         let note = &self.notes[id];
         let mut spans: Vec<(Range<usize>, String)> = note
@@ -333,5 +385,28 @@ impl World {
         }
         out.push_str(&note.text[at..]);
         out
+    }
+}
+
+/// `Ilsabet Dray — Non-Canon` as the note name and the label.
+pub(crate) fn companion_of(rules: &view::Rules, title: &str) -> Option<(String, String)> {
+    let (base, label) = title.rsplit_once(" — ")?;
+    rules.note_suffixes.iter().any(|s| s.eq_ignore_ascii_case(label)).then(|| (base.to_string(), label.to_string()))
+}
+
+impl World {
+    /// Adds one line to the side notes of a note, and makes the file if needed.
+    pub fn add_note(&self, id: Id, line: &str) -> std::io::Result<PathBuf> {
+        let note = self.note(id);
+        let own = note.companions.iter().find(|c| c.label.eq_ignore_ascii_case("Notes"));
+        let path = own.map_or_else(|| self.root.join("notes").join(format!("{} — Notes.md", note.title)), |c| c.path.clone());
+        std::fs::create_dir_all(path.parent().unwrap_or(&self.root))?;
+        let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&format!("- {}\n", line.trim()));
+        std::fs::write(&path, text)?;
+        Ok(path)
     }
 }

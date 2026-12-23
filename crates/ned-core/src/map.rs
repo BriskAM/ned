@@ -70,6 +70,18 @@ impl World {
                 pins.push((to, (x - x0) / width, (y - y0) / height));
             }
         }
+        // Drawn maps often have only text labels.
+        for part in svg.split("<text").skip(1) {
+            let Some((tag, rest)) = part.split_once('>') else { continue };
+            let label = rest.split('<').next().unwrap_or("").trim().replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&");
+            let tag = format!("text{tag}");
+            let (Some(x), Some(y)) = (number(&tag, "x"), number(&tag, "y")) else { continue };
+            let found = self.find(&label).or_else(|| self.find(&format!("The {label}")));
+            let Some(to) = found.filter(|&to| self.note(to).kind == crate::Kind::Place) else { continue };
+            if !pins.iter().any(|p| p.0 == to) {
+                pins.push((to, (x - x0) / width, (y - y0) / height));
+            }
+        }
         for table in &note.parsed.tables {
             let Some([place, x, y]) = table.columns(["Place", "X %", "Y %"]) else { continue };
             for (_, row) in &table.rows {

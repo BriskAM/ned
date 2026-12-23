@@ -240,7 +240,9 @@ impl Ned {
                     .child(icon(kind_icon(other.kind), p.kind(other.kind)))
                     .child(other.title.clone())
                     .when(label != "link" && label != "named", |d| d.child(div().text_xs().text_color(p.muted).child(label.clone())))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open(to, cx)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if event.modifiers().platform { this.open_popup(to, cx) } else { this.open(to, cx) }
+                    }))
             }
             &Item::Event(n) => {
                 let event = &self.world.events[n];
@@ -281,6 +283,11 @@ impl Ned {
             .child(tag_dots(&self.world, id, p))
             .when(self.world.view.alternate.is_some() && note.from_alternate.is_some(), |d| d.child(icon(IconName::GitFork, p.yellow)))
             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                // ⌘ click looks at it in a popup and leaves the tree as it is.
+                if event.modifiers().platform {
+                    this.open_popup(id, cx);
+                    return;
+                }
                 let path = this.world.note(id).path.clone();
                 if this.current() == Some(id) {
                     if !this.expanded.remove(&path) {
@@ -288,10 +295,6 @@ impl Ned {
                     }
                 } else {
                     this.expanded.insert(path);
-                }
-                if event.modifiers().platform {
-                    this.split(false, cx);
-                    this.focused = 1;
                 }
                 this.open(id, cx);
             }))

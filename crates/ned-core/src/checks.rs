@@ -18,7 +18,7 @@ impl World {
         let mut out = Vec::new();
         let name = |id: Id| self.note(id).title.as_str();
 
-        for note in &self.notes {
+        for note in self.notes.iter().filter(|n| !n.generated) {
             for link in &note.parsed.links {
                 if !link.target.is_empty() && self.find(&link.target).is_none() {
                     out.push(Check {
@@ -161,7 +161,7 @@ impl World {
         if self.view.alternate.is_none() {
             return;
         }
-        for note in &self.notes {
+        for note in self.notes.iter().filter(|n| !n.generated) {
             let Some(over) = &note.from_alternate else { continue };
             if *over == note.path {
                 continue;

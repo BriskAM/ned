@@ -13,6 +13,8 @@ pub struct Rename {
     pub writes: Vec<(PathBuf, String)>,
     /// Places that name the note in plain words, to check by hand.
     pub plain: Vec<(PathBuf, usize)>,
+    /// Files of side notes that get the new name too.
+    pub moves: Vec<(PathBuf, PathBuf)>,
 }
 
 impl World {
@@ -29,6 +31,9 @@ impl World {
         if self.find(name).is_some_and(|other| other != id) {
             bail!("{name} is already a note or another name of one");
         }
+        if old.generated {
+            bail!("{} has no file. It comes from a table", old.title);
+        }
         let to = old.path.with_file_name(format!("{name}.md"));
         // A change of capitals only finds the same file.
         if to.exists() && !name.eq_ignore_ascii_case(&old.title) {
@@ -37,30 +42,37 @@ impl World {
 
         let mut writes = Vec::new();
         let mut plain = Vec::new();
-        for note in &self.notes {
-            let text = std::fs::read_to_string(&note.path).with_context(|| note.path.display().to_string())?;
+        let side = self.notes.iter().flat_map(|n| n.companions.iter().map(|c| &c.path));
+        for path in self.notes.iter().filter(|n| !n.generated).map(|n| &n.path).chain(side) {
+            let text = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
             let mut new = text.clone();
             // From the end, so that earlier positions stay right.
             for link in md::parse(&text).links.iter().rev() {
-                let last = link.target.rsplit('/').next().unwrap_or(&link.target);
+                let mut last = link.target.rsplit('/').next().unwrap_or(&link.target);
+                // A link to a file of side notes keeps its label.
+                if let Some((base, _)) = last.rsplit_once(" — ") {
+                    last = base;
+                }
                 if !last.eq_ignore_ascii_case(&old.title) {
                     continue;
                 }
                 let raw = &text[link.range.clone()];
                 if let Some(at) = raw.find(&link.target) {
-                    let start = link.range.start + at + link.target.len() - last.len();
+                    let start = link.range.start + at + link.target.rfind(last).unwrap_or(0);
                     new.replace_range(start..start + last.len(), name);
                 }
             }
-            if note.id == id {
+            if *path == old.path {
                 let heading = format!("# {}", old.title);
                 if new.lines().next() == Some(heading.as_str()) {
                     new.replace_range(..heading.len(), &format!("# {name}"));
                 }
             }
             if new != text {
-                writes.push((note.path.clone(), new));
+                writes.push((path.clone(), new));
             }
+        }
+        for note in &self.notes {
             for m in &self.mentions[note.id] {
                 if m.candidates.first() == Some(&id) && note.id != id && note.text[m.range.clone()].eq_ignore_ascii_case(&old.title) {
                     plain.push((note.path.clone(), note.text[..m.range.start].matches('\n').count() + 1));
@@ -78,7 +90,12 @@ impl World {
                 writes.push((svg, new));
             }
         }
-        Ok(Rename { from: old.path.clone(), to, writes, plain })
+        let moves = old
+            .companions
+            .iter()
+            .map(|c| (c.path.clone(), c.path.with_file_name(format!("{name} — {}.md", c.label))))
+            .collect();
+        Ok(Rename { from: old.path.clone(), to, writes, plain, moves })
     }
 }
 
@@ -86,6 +103,9 @@ impl Rename {
     pub fn apply(&self) -> Result<()> {
         for (path, text) in &self.writes {
             std::fs::write(path, text).with_context(|| path.display().to_string())?;
+        }
+        for (from, to) in &self.moves {
+            std::fs::rename(from, to).with_context(|| to.display().to_string())?;
         }
         std::fs::rename(&self.from, &self.to).with_context(|| self.to.display().to_string())
     }

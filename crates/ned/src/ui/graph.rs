@@ -55,7 +55,7 @@ fn draw(world: &World, nodes: Vec<Node>, edges: Vec<(usize, usize)>, centre: Opt
                 .cursor_pointer()
                 .child(div().size(px(size)).rounded_full().bg(p.kind(note.kind)))
                 .when(labels || big, |d| d.child(div().text_size(px(10.)).whitespace_nowrap().text_color(if big { p.text } else { p.muted }).child(note.title.clone())))
-                .on_click(move |_, window, cx| window.dispatch_action(Box::new(OpenNote { id, split: false }), cx)),
+                .on_click(move |event, window, cx| window.dispatch_action(Box::new(OpenNote { id, tab: event.modifiers().platform }), cx)),
         );
     }
     graph

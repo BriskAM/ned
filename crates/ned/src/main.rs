@@ -11,14 +11,15 @@ use std::path::PathBuf;
 
 gpui_libghostty::bind_gpui!(gpui_kit);
 
-actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss]);
+actions!(ned, [Search, ToggleBottom, ToggleRight, ToggleLeft, SplitRight, SplitDown, Back, Forward, CloseTab, OpenFolder, Quit, Dismiss, PopupToTab, ZoomIn, ZoomOut, ZoomReset, NextTab, PrevTab]);
 
 /// Sent by a link in the reading view.
 #[derive(Clone, PartialEq, gpui_kit::Action)]
 #[action(namespace = ned, no_json)]
 pub struct OpenNote {
     pub id: usize,
-    pub split: bool,
+    /// In a tab of the focused pane, not in a popup.
+    pub tab: bool,
 }
 
 fn main() {
@@ -42,7 +43,16 @@ fn main() {
             KeyBinding::new("cmd-[", Back, None),
             KeyBinding::new("cmd-]", Forward, None),
             KeyBinding::new("cmd-w", CloseTab, None),
-            KeyBinding::new("cmd-o", OpenFolder, None),
+            KeyBinding::new("cmd-o", PopupToTab, None),
+            KeyBinding::new("cmd-shift-o", OpenFolder, None),
+            KeyBinding::new("escape", Dismiss, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ZoomReset, None),
+            KeyBinding::new("cmd-shift-]", NextTab, None),
+            KeyBinding::new("cmd-shift-[", PrevTab, None),
+            KeyBinding::new("ctrl-tab", NextTab, None),
+            KeyBinding::new("ctrl-shift-tab", PrevTab, None),
             KeyBinding::new("cmd-q", Quit, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());

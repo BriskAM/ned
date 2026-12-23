@@ -70,10 +70,14 @@ impl Ned {
             text
         };
 
+        let here = self.current().filter(|_| self.timeline_here);
         // (sort key, when, what, who, is a scene, note to open)
         let mut lines: Vec<(i64, String, String, String, bool, Id)> = Vec::new();
         for scene in &self.world.scenes {
             let Some(chapter) = scene.chapter else { continue };
+            if here.is_some_and(|id| chapter != id && scene.place != Some(id) && !scene.people.contains(&id) && !scene.plots.contains(&id)) {
+                continue;
+            }
             let clock = ned_core::time::clock(&scene.time).unwrap_or(0.0);
             let at = cal.parse(&scene.date).map_or(0, |d| cal.ordinal(d) * 1440 + (clock * 60.0) as i64);
             let when = if self.told { self.world.note(chapter).title.clone() } else { format!("{}  {}", scene.date, scene.time) };
@@ -88,7 +92,10 @@ impl Ned {
             lines.sort_by_key(|l| self.world.note(l.5).path.clone());
         } else {
             for event in &self.world.events {
-                let at = cal.parse(&event.date).map_or(0, |d| cal.ordinal(d) * 1440);
+                if here.is_some_and(|id| event.note != id && event.place != Some(id) && !event.who.contains(&id)) {
+                    continue;
+                }
+                let at = cal.order(&event.date).saturating_mul(1440);
                 lines.push((at, event.date.clone(), event.text.clone(), names(&event.who, event.place), false, event.note));
             }
             lines.sort_by_key(|l| l.0);
@@ -101,6 +108,10 @@ impl Ned {
                 cx.notify();
             })));
         }
+        order = order.child(div().w_4()).child(chip("timeline-here", self.timeline_here, p).child("This note only").on_click(cx.listener(|this, _, _, cx| {
+            this.timeline_here = !this.timeline_here;
+            cx.notify();
+        })));
         let mut list = div().id("moments").flex_1().min_h_0().flex().flex_col().overflow_y_scroll().px_2().pb_2();
         for (i, (_, when, what, who, scene, note)) in lines.into_iter().enumerate() {
             list = list.child(moment(("moment", i), when, what, who, scene, p).on_click(cx.listener(move |this, _, _, cx| this.open(note, cx))));
@@ -112,7 +123,7 @@ impl Ned {
     pub(super) fn origin(&self) -> Option<Id> {
         let chosen = self.travel_from.as_ref().and_then(|p| self.world.find_path(p));
         let open = self.current().filter(|id| self.world.note(*id).kind == Kind::Place);
-        chosen.or(open).or_else(|| self.world.notes.iter().find(|n| n.kind == Kind::Place && !self.world.routes.is_empty()).map(|n| n.id))
+        chosen.or(open).or_else(|| self.world.routes.first().map(|r| r.from))
     }
 
     fn travel(&self, p: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -125,7 +136,7 @@ impl Ned {
         let places: Vec<Id> = self.world.notes.iter().filter(|n| n.kind == Kind::Place && routes.iter().any(|r| r.from == n.id || r.to == n.id)).map(|n| n.id).collect();
 
         let mut head = div().flex().flex_none().flex_wrap().items_center().gap_1().px_2().py_1().text_xs().child(div().text_color(p.muted).child("From"));
-        for (i, &place) in places.iter().take(12).enumerate() {
+        for (i, &place) in places.iter().take(40).enumerate() {
             let path = self.world.note(place).path.clone();
             head = head.child(chip(("from", i), place == start, p).child(self.world.note(place).title.clone()).on_click(cx.listener(move |this, _, _, cx| {
                 this.travel_from = Some(path.clone());
@@ -184,7 +195,7 @@ impl Ned {
                             .px_2()
                             .py_0p5()
                             .child(format!("{} → {}", self.world.note(leg.from).title, self.world.note(leg.to).title))
-                            .child(div().text_xs().text_color(p.muted).child(format!("{} · {} km · {}", leg.mode, leg.km, hours(leg.hours)))),
+                            .child(div().text_xs().text_color(p.muted).child(if leg.km > 0. { format!("{} · {} km · {}", leg.mode, leg.km, hours(leg.hours)) } else { format!("{} · {}", leg.mode, hours(leg.hours)) })),
                     );
                 }
             }
